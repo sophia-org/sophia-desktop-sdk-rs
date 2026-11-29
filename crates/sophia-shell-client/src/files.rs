@@ -736,3 +736,16 @@ impl FileWire {
         self.staged.clear();
     }
 }
+
+#[cfg(feature = "experimental-shared-ring")]
+impl FileWire {
+    pub(crate) fn install_experimental_ring(
+        &mut self,
+        conditional: bool,
+        deadline: std::time::Instant,
+    ) -> Result<(), ShellClientError> {
+        Ok(self
+            .pipeline
+            .install_experimental_ring(self.root, conditional, deadline)?)
+    }
+}

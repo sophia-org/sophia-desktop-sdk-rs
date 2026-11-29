@@ -97,6 +97,7 @@ version = "0.4.0"
 dependencies = [
  "rustix",
  "sophia-9p-records",
+ "sophia-ring-transport",
 ]
 
 [[package]]
@@ -160,6 +161,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sophia-linux-peer"
+version = "0.1.0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "sophia-lock-client"
 version = "0.4.0"
 dependencies = [
@@ -219,6 +227,14 @@ dependencies = [
 [[package]]
 name = "sophia-portal-protocol"
 version = "0.4.0"
+
+[[package]]
+name = "sophia-ring-transport"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "sophia-linux-peer",
+]
 
 [[package]]
 name = "sophia-shell-client"

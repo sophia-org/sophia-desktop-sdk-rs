@@ -309,6 +309,8 @@ fn reply_footprint(reply: &Reply) -> usize {
 }
 
 pub struct Pipeline {
+    #[cfg(feature = "experimental-shared-ring")]
+    ring: Option<sophia_ring_transport::RingStream>,
     stream: UnixStream,
     limits: PipelineLimits,
     msize: u32,
@@ -374,6 +376,8 @@ impl Pipeline {
 
     fn negotiated(stream: UnixStream, limits: PipelineLimits, msize: u32) -> Self {
         Self {
+            #[cfg(feature = "experimental-shared-ring")]
+            ring: None,
             stream,
             limits,
             msize,
@@ -715,6 +719,16 @@ impl Pipeline {
         if self.poisoned {
             return Err(PipelineError::Poisoned);
         }
+        #[cfg(feature = "experimental-shared-ring")]
+        if let Some(ring) = &self.ring {
+            if !ring
+                .prepare_wait(true, !self.out_buf.is_empty())
+                .map_err(io_err)?
+            {
+                ring.consume_notification().map_err(io_err)?;
+            }
+            ring.begin_service();
+        }
         self.write_output(&mut budget.write_bytes, &mut budget.write_calls)?;
         self.read_input(&mut budget.read_bytes, &mut budget.read_calls)?;
         Ok(())
@@ -723,9 +737,103 @@ impl Pipeline {
     /// Interest for a level-triggered external event loop. Recompute after
     /// queueing requests, polling or draining replies. A buffered reply needs
     /// service without waiting for another socket edge.
+    #[cfg(feature = "experimental-shared-ring")]
+    #[doc(hidden)]
+    pub fn install_experimental_ring(
+        &mut self,
+        root: Fid,
+        conditional: bool,
+        deadline: Instant,
+    ) -> Result<(), PipelineError> {
+        use sophia_ring_transport::{Local, Notification, RingStream, handshake};
+        if self.ring.is_some() {
+            return Err(PipelineError::Limit("ring already installed"));
+        }
+        let (tag, fid) = self.walk(root, &[b"ring-barrier"])?;
+        if !matches!(self.wait(tag,deadline)?,Reply::Walk(ids) if ids.len()==1) {
+            return Err(PipelineError::Limit("ring unavailable"));
+        }
+        let tag = self.lopen(fid, 0)?;
+        if !matches!(self.wait(tag, deadline)?, Reply::Lopen { .. }) {
+            return Err(PipelineError::Limit("ring open"));
+        }
+        let tag = self.read(fid, u64::from(conditional), 1)?;
+        if !matches!(self.wait(tag,deadline)?, Reply::Read(ref b) if b == b"R") {
+            return Err(PipelineError::Limit("ring barrier"));
+        }
+        let result = (|| {
+            let (local, file) = Local::create().map_err(io_err)?;
+            loop {
+                match handshake::send_mapping(&self.stream, &file) {
+                    Ok(()) => break,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        self.wait_barrier(PollFlags::OUT, deadline)?
+                    }
+                    Err(e) => return Err(io_err(e)),
+                }
+            }
+            let mut bytes = [0; READ_CHUNK];
+            let remote = loop {
+                self.wait_barrier(PollFlags::IN, deadline)?;
+                match handshake::receive_mapping(&self.stream, &mut bytes) {
+                    Ok((n, file)) => {
+                        self.in_buf.extend_from_slice(&bytes[..n]);
+                        self.drain_frames()?;
+                        if let Some(file) = file {
+                            break file;
+                        }
+                    }
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(e) => return Err(io_err(e)),
+                }
+            };
+            let mode = if conditional {
+                Notification::WaitingPeer
+            } else {
+                Notification::EveryBatch
+            };
+            self.ring = Some(
+                RingStream::new(
+                    local.connect(&remote).map_err(io_err)?,
+                    self.stream.try_clone().map_err(io_err)?,
+                    mode,
+                )
+                .map_err(io_err)?,
+            );
+            let tag = self.clunk(fid)?;
+            if !matches!(self.wait(tag, deadline)?, Reply::Clunk) {
+                return Err(PipelineError::Limit("ring confirmation"));
+            }
+            Ok(())
+        })();
+        result.map_err(|e| self.poison(e))
+    }
+
+    #[cfg(feature = "experimental-shared-ring")]
+    fn wait_barrier(&self, flags: PollFlags, deadline: Instant) -> Result<(), PipelineError> {
+        let timeout = Timespec::try_from(remaining(deadline)?)
+            .map_err(|_| PipelineError::Limit("deadline overflow"))?;
+        match poll(&mut [PollFd::new(&self.stream, flags)], Some(&timeout)) {
+            Ok(0) => Err(PipelineError::Timeout),
+            Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+            Err(e) => Err(io_err(e.into())),
+        }
+    }
+
     pub fn io_interest(&self) -> Result<IoInterest, PipelineError> {
         if self.poisoned {
             return Err(PipelineError::Poisoned);
+        }
+        #[cfg(feature = "experimental-shared-ring")]
+        if let Some(ring) = &self.ring {
+            return Ok(IoInterest {
+                readable: true,
+                writable: false,
+                immediate: !self.completed.is_empty()
+                    || ring
+                        .prepare_wait(true, !self.out_buf.is_empty())
+                        .map_err(io_err)?,
+            });
         }
         Ok(IoInterest {
             readable: true,
@@ -748,7 +856,7 @@ impl Pipeline {
         if interest.writable {
             flags |= PollFlags::OUT;
         }
-        match poll(&mut [PollFd::new(&self.stream, flags)], Some(&timeout)) {
+        match poll(&mut [PollFd::new(self, flags)], Some(&timeout)) {
             Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
             Err(errno) => Err(io_err(io::Error::from(errno))),
         }
@@ -779,10 +887,10 @@ impl Pipeline {
             let timeout =
                 Timespec::try_from(left).map_err(|_| PipelineError::Limit("deadline overflow"))?;
             let mut flags = PollFlags::IN;
-            if !self.out_buf.is_empty() {
+            if self.io_interest()?.writable {
                 flags |= PollFlags::OUT;
             }
-            let mut fds = [PollFd::new(&self.stream, flags)];
+            let mut fds = [PollFd::new(self, flags)];
             match poll(&mut fds, Some(&timeout)) {
                 Ok(_) => {}
                 Err(rustix::io::Errno::INTR) => continue,
@@ -926,10 +1034,15 @@ impl Pipeline {
             }
             let take = self.output_pending().min(*budget);
             *calls -= 1;
-            match self
-                .stream
-                .write(&self.out_buf[self.out_start..self.out_start + take])
-            {
+            #[cfg(feature = "experimental-shared-ring")]
+            let writer: &mut dyn Write = if let Some(ring) = &mut self.ring {
+                ring
+            } else {
+                &mut self.stream
+            };
+            #[cfg(not(feature = "experimental-shared-ring"))]
+            let writer = &mut self.stream;
+            match writer.write(&self.out_buf[self.out_start..self.out_start + take]) {
                 Ok(0) => return Err(self.poison(PipelineError::Io(io::ErrorKind::WriteZero))),
                 Ok(count) => {
                     self.record_output_write(count);
@@ -979,7 +1092,15 @@ impl Pipeline {
             let mut chunk = [0u8; READ_CHUNK];
             let want = chunk.len().min(*budget);
             *calls -= 1;
-            match self.stream.read(&mut chunk[..want]) {
+            #[cfg(feature = "experimental-shared-ring")]
+            let reader: &mut dyn Read = if let Some(ring) = &mut self.ring {
+                ring
+            } else {
+                &mut self.stream
+            };
+            #[cfg(not(feature = "experimental-shared-ring"))]
+            let reader = &mut self.stream;
+            match reader.read(&mut chunk[..want]) {
                 Ok(0) => return Err(self.poison(PipelineError::Io(io::ErrorKind::UnexpectedEof))),
                 Ok(count) => {
                     self.in_buf.extend_from_slice(&chunk[..count]);
@@ -1257,6 +1378,10 @@ impl Pipeline {
 
 impl AsFd for Pipeline {
     fn as_fd(&self) -> BorrowedFd<'_> {
+        #[cfg(feature = "experimental-shared-ring")]
+        if let Some(ring) = &self.ring {
+            return ring.poll_source(true, !self.out_buf.is_empty());
+        }
         self.stream.as_fd()
     }
 }

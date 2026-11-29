@@ -738,6 +738,16 @@ impl ShellConnection {
         self.image.as_ref()
     }
 
+    #[cfg(feature = "experimental-shared-ring")]
+    #[doc(hidden)]
+    pub fn install_experimental_ring(
+        &mut self,
+        conditional: bool,
+        deadline: std::time::Instant,
+    ) -> Result<(), ShellClientError> {
+        self.wire.install_experimental_ring(conditional, deadline)
+    }
+
     /// The image channel socket, for external readiness loops. The
     /// session socket remains available through `AsFd`; neither
     /// interest is folded onto the other descriptor.

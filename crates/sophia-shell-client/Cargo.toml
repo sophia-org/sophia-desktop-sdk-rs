@@ -20,3 +20,6 @@ workspace = true
 
 [dev-dependencies]
 rustix = { workspace = true, features = ["net", "fs"] }
+
+[features]
+experimental-shared-ring = ["sophia-9p-client/experimental-shared-ring"]
