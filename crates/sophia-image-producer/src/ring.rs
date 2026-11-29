@@ -18,6 +18,9 @@
 //! time is caller-supplied monotonic milliseconds.
 use std::os::fd::BorrowedFd;
 
+mod owned;
+pub use owned::OwnedRingSlotFill;
+
 use sophia_shell_protocol::shell_files::{
     OWNED_RING_HEADER_BYTES, RingEvent, RingEventKind, RingIdentity, RingOffer, RingRegistration,
 };
@@ -153,6 +156,7 @@ pub struct RingProducer {
     cause: CloseCause,
     control_error: Option<u32>,
     ring: Option<sophia_isb::MappedRing>,
+    owned: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     slots: [RingSlot; 4],
     offers: [Offer; 4],
     next_offer: u64,
@@ -193,6 +197,7 @@ impl RingProducer {
             cause: CloseCause::None,
             control_error: None,
             ring: None,
+            owned: None,
             slots: [RingSlot::default(); 4],
             offers: [Offer::default(); 4],
             next_offer: 1,
@@ -205,6 +210,9 @@ impl RingProducer {
             return Err(ProducerError::Argument);
         }
         self.last_now = now_ms;
+        if self.owned_abandoned() {
+            return Err(self.fault_unknown());
+        }
         Ok(())
     }
 
@@ -400,6 +408,9 @@ impl RingProducer {
         if self.phase != Phase::Ready {
             return Err(ProducerError::Again);
         }
+        if self.owned_outstanding() {
+            return Err(ProducerError::Busy);
+        }
         let Some(slot_index) = self.slots[..self.registration.slots as usize]
             .iter()
             .position(|slot| slot.offer.is_none() && !slot.acquired)
@@ -434,6 +445,9 @@ impl RingProducer {
         if self.phase != Phase::Ready {
             return Err(ProducerError::Again);
         }
+        if self.owned_outstanding() {
+            return Err(ProducerError::Busy);
+        }
         let bytes = u64::from(upload.width)
             .checked_mul(u64::from(upload.height))
             .and_then(|bytes| bytes.checked_mul(4))
@@ -464,6 +478,7 @@ impl RingProducer {
                 .copy_from_slice(pixels);
         }
         self.commit_slot(slot_index, upload, bytes, now_ms)
+            .map(|offer| (offer.offer_id, offer.encode()))
     }
 
     fn free_slot_index(&self) -> Option<usize> {
@@ -476,13 +491,12 @@ impl RingProducer {
     /// pixels are already in the slot; validate the offer, assign the
     /// next even generation, write the generation word last, and mark
     /// the slot busy until its exact `SlotReleased`.
-    fn commit_slot(
+    fn check_offer(
         &mut self,
         slot_index: usize,
         upload: RingUpload,
         byte_len: u64,
-        now_ms: u64,
-    ) -> Result<(u64, Vec<u8>), ProducerError> {
+    ) -> Result<(usize, RingOffer), ProducerError> {
         let bytes = u64::from(upload.width)
             .checked_mul(u64::from(upload.height))
             .and_then(|bytes| bytes.checked_mul(4))
@@ -530,7 +544,37 @@ impl RingProducer {
             self.fail(CloseCause::Exhausted);
             return Err(ProducerError::Exhausted);
         };
-        let offer_id = self.next_offer;
+        Ok((
+            offer_index,
+            RingOffer {
+                identity: self.config.identity,
+                offer_id: self.next_offer,
+                slot: slot_index as u32,
+                slot_generation: generation,
+                resource: upload.resource,
+                resource_generation: upload.resource_generation,
+                allocation: upload.allocation,
+                allocation_generation: upload.allocation_generation,
+                output: upload.output,
+                output_generation: upload.output_generation,
+                topology_generation: upload.topology_generation,
+                width: upload.width,
+                height: upload.height,
+            },
+        ))
+    }
+
+    fn commit_slot(
+        &mut self,
+        slot_index: usize,
+        upload: RingUpload,
+        byte_len: u64,
+        now_ms: u64,
+    ) -> Result<RingOffer, ProducerError> {
+        self.clock(now_ms)?;
+        let (offer_index, offer) = self.check_offer(slot_index, upload, byte_len)?;
+        let offer_id = offer.offer_id;
+        let generation = offer.slot_generation;
         {
             let ring = self.ring.as_mut().ok_or(ProducerError::Closed)?;
             let extent = usize::try_from(self.registration.slot_extent()).unwrap();
@@ -555,22 +599,7 @@ impl RingProducer {
             deadline_ms: now_ms.saturating_add(u64::from(self.config.transfer_timeout_ms)),
             deadline_passed: false,
         };
-        let offer = RingOffer {
-            identity: self.config.identity,
-            offer_id,
-            slot: slot_index as u32,
-            slot_generation: generation,
-            resource: upload.resource,
-            resource_generation: upload.resource_generation,
-            allocation: upload.allocation,
-            allocation_generation: upload.allocation_generation,
-            output: upload.output,
-            output_generation: upload.output_generation,
-            topology_generation: upload.topology_generation,
-            width: upload.width,
-            height: upload.height,
-        };
-        Ok((offer_id, offer.encode()))
+        Ok(offer)
     }
 
     /// The control file definitively refused an offer write (EINVAL,
@@ -699,7 +728,11 @@ impl RingProducer {
                 width: offer.upload.map_or(0, |upload| upload.width),
                 height: offer.upload.map_or(0, |upload| upload.height),
                 slot: offer.slot,
-                state: offer.state.unwrap_or(RingOfferState::Refused),
+                state: if self.owned_abandoned() && offer.state == Some(RingOfferState::Pending) {
+                    RingOfferState::Unknown
+                } else {
+                    offer.state.unwrap_or(RingOfferState::Refused)
+                },
                 status: reported_status(offer),
                 deadline_passed: offer.deadline_passed,
             })
@@ -717,7 +750,11 @@ impl RingProducer {
                 width: offer.upload.map_or(0, |upload| upload.width),
                 height: offer.upload.map_or(0, |upload| upload.height),
                 slot: offer.slot,
-                state: offer.state.unwrap_or(RingOfferState::Refused),
+                state: if self.owned_abandoned() && offer.state == Some(RingOfferState::Pending) {
+                    RingOfferState::Unknown
+                } else {
+                    offer.state.unwrap_or(RingOfferState::Refused)
+                },
                 status: reported_status(offer),
                 deadline_passed: offer.deadline_passed,
             })
@@ -778,15 +815,19 @@ impl RingProducer {
 
     /// Whether offers may begin.
     pub fn ready(&self) -> bool {
-        self.phase == Phase::Ready
+        self.phase == Phase::Ready && !self.owned_abandoned()
     }
 
     pub fn closed(&self) -> bool {
-        self.phase == Phase::Closed
+        self.phase == Phase::Closed || self.owned_abandoned()
     }
 
     pub fn cause(&self) -> CloseCause {
-        self.cause
+        if self.owned_abandoned() && (self.phase != Phase::Closed || self.cause.is_clean()) {
+            CloseCause::Fault
+        } else {
+            self.cause
+        }
     }
 }
 
@@ -818,21 +859,46 @@ impl RingSlotFill<'_> {
     /// Commit exactly `byte_len` filled bytes as one offer. The byte
     /// count must equal `width * height * 4` and fit the capacity.
     pub fn commit(
-        mut self,
+        self,
         upload: RingUpload,
         byte_len: usize,
         now_ms: u64,
     ) -> Result<(u64, Vec<u8>), ProducerError> {
-        let result = self.producer.commit_slot(
-            self.slot as usize,
-            upload,
-            u64::try_from(byte_len).map_err(|_| ProducerError::Argument)?,
-            now_ms,
-        );
-        if result.is_ok() {
-            self.committed = true;
-        }
-        result
+        self.commit_offer(upload, byte_len, now_ms)
+            .map(|offer| (offer.offer_id, offer.encode()))
+    }
+
+    /// Preview the exact typed offer for a surrounding transaction reservation.
+    /// This spends no identity and publishes no generation. Do not send it until
+    /// `commit_offer` succeeds; dropping this exclusively borrowed slot cancels it.
+    /// # Errors
+    /// Refuses invalid geometry, capacity, duplicate resources or exhausted ids.
+    pub fn offer(
+        &mut self,
+        upload: RingUpload,
+        byte_len: usize,
+    ) -> Result<RingOffer, ProducerError> {
+        self.producer
+            .check_offer(self.slot as usize, upload, byte_len as u64)
+            .map(|(_, offer)| offer)
+    }
+
+    /// Publish filled pixels and return their typed offer without allocating.
+    /// The caller must reserve its complete transaction before publishing, then
+    /// enqueue it without any further fallible step or I/O in between.
+    /// # Errors
+    /// Returns the same validation failures as `offer`, or a backwards clock.
+    pub fn commit_offer(
+        mut self,
+        upload: RingUpload,
+        byte_len: usize,
+        now_ms: u64,
+    ) -> Result<RingOffer, ProducerError> {
+        let offer =
+            self.producer
+                .commit_slot(self.slot as usize, upload, byte_len as u64, now_ms)?;
+        self.committed = true;
+        Ok(offer)
     }
 
     /// Free the slot without offering it.

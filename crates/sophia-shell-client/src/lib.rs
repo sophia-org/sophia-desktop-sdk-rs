@@ -8,7 +8,10 @@ mod batch;
 mod candidate;
 pub use batch::{ContentBatchItem, ShellBatchItem};
 mod custody;
+mod frame_stream;
+mod frames;
 pub use custody::{Admission, Custody, CustodyLookupError, Ticket};
+pub use frame_stream::{FrameStream, FrameStreamState};
 mod catalog;
 pub use catalog::{CatalogInbox, CatalogObservation};
 mod descriptor;
@@ -21,9 +24,10 @@ pub use files::image_adapter::{
 };
 pub use sophia_image_producer::{
     ChannelState as ImageChannelState, CloseCause as ImageCloseCause, ImagePath, OfferInfo,
-    OfferState, ProducerMetadata, ProducerRoleBounds, ReadyEvents as ImageReadyEvents,
-    RingOfferInfo, RingOfferState, RingUpload,
+    OfferState, OwnedRingSlotFill, ProducerMetadata, ProducerRoleBounds,
+    ReadyEvents as ImageReadyEvents, RingOfferInfo, RingOfferState, RingUpload,
 };
+mod image_owned_fill;
 mod lifecycle;
 mod native_launcher;
 pub use native_launcher::NativeLauncherObservation;
@@ -36,9 +40,7 @@ pub use native_lifecycle::{
 mod outbox;
 pub use outbox::{QueueLimits, QueueReservation};
 mod reservation;
-mod retire_on_present;
 pub use lifecycle::*;
-pub use retire_on_present::{RetireOnPresent, RetireOnPresentError, RetireProgress};
 mod journal_event;
 mod journal_progress;
 pub use journal_event::{JournalEvent, JournalRecord};
@@ -84,6 +86,8 @@ pub enum ShellClientError {
     /// detected in a reply).
     Pipeline(sophia_9p_client::pipeline::PipelineError),
     AdmissionRefused(ContentAdmissionRefused),
+    /// Image source admission failed before the frame entered the queue.
+    Image(ImageAdapterError),
     Lifecycle(ContentLifecycleError),
     UnsupportedRevision,
     MissingCapability,
@@ -492,6 +496,7 @@ impl ShellConnection {
     /// may return early; call `poll_io` (or a typed receive) after waking.
     pub fn wait_for_io(&mut self, maximum: Duration) -> Result<(), ShellClientError> {
         let handled = self.journal_progress().handled;
+        self.wire.arm_event_reads();
         self.poll_io()?;
         if self.io_interest()?.immediate || self.journal_progress().handled != handled {
             return Ok(());
@@ -983,6 +988,7 @@ impl ShellConnection {
                 .advance_clock(now)
                 .map_err(|_| ShellClientError::InvalidArgument("image clock"))?;
         }
+        self.wire.arm_event_reads();
         let result = self.wire.poll_io(
             &mut self.output,
             &mut self.inbox,
@@ -1134,19 +1140,37 @@ fn validate_image_options(
     options: &ShellClientOptions,
     image: &ShellImageConfig,
 ) -> Result<(), ShellClientError> {
-    // W2 asks for exactly r12, whose image protocol is still r10.
-    let w2 = crate::retire_on_present::w2_required(options);
-    let spans_image = if w2 {
-        options.minimum_revision
-            == sophia_shell_protocol::shell::content::SOPHIA_SHELL_RETIRE_ON_PRESENT_REVISION
-            && options.maximum_revision
-                == sophia_shell_protocol::shell::content::SOPHIA_SHELL_RETIRE_ON_PRESENT_REVISION
+    let frame = options.required_capabilities
+        & sophia_shell_protocol::shell_files::SHELL_FRAME_CAPABILITY
+        != 0;
+    if options.required_capabilities
+        & sophia_shell_protocol::shell_files::SHELL_FRAME_TERMINAL_ONLY_CAPABILITY
+        != 0
+        && !frame
+    {
+        return Err(ShellClientError::InvalidArgument(
+            "terminal-only requires SFT",
+        ));
+    }
+    if options.required_capabilities
+        & sophia_shell_protocol::shell_files::SHELL_FRAME_LEAN_CAPABILITY
+        != 0
+        && options.required_capabilities
+            & sophia_shell_protocol::shell_files::SHELL_FRAME_TERMINAL_ONLY_CAPABILITY
+            == 0
+    {
+        return Err(ShellClientError::InvalidArgument(
+            "lean requires terminal-only",
+        ));
+    }
+    let revision = if frame {
+        sophia_shell_protocol::shell_files::SHELL_FRAME_REVISION
     } else {
-        options.minimum_revision
-            <= sophia_shell_protocol::shell::content::SOPHIA_SHELL_RETIRE_ON_PRESENT_REVISION
-            && options.maximum_revision >= sophia_shell_protocol::SOPHIA_SHELL_OWNED_RING_REVISION
+        sophia_shell_protocol::SOPHIA_SHELL_OWNED_RING_REVISION
     };
-    if !spans_image
+    if options.minimum_revision > revision
+        || options.maximum_revision < revision
+        || (frame && image.ring_slots != 2)
         || options.required_capabilities & IMAGE_CAPABILITY_OWNED_RING == 0
         || image.transfer_timeout_ms == 0
         || image.formats_capacity < 64

@@ -43,6 +43,7 @@ pub use connecting::Connecting;
 mod descriptor;
 mod drive;
 mod events;
+mod frames;
 mod native_launcher;
 mod opening;
 mod submission;
@@ -80,6 +81,9 @@ enum QueuedKind {
 /// same pass that saw the refusal.
 const RETRY_FIRST: Duration = Duration::from_millis(4);
 const RETRY_MAX: Duration = Duration::from_millis(256);
+/// Under lean, how long an automatic ACK waits for a commit to carry it
+/// before going out alone; well under the host's 2 s ACK progress timeout.
+const LEAN_ACK_HOLD: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SubmissionPhase {
@@ -131,6 +135,7 @@ enum Current {
         ticket: u64,
         /// The exact `submit` bytes, once built, for an `EAGAIN` retry.
         submit: Vec<u8>,
+        submit_fid: Fid,
         phase: SubmissionPhase,
         /// The `Submitted` event for this submission was observed (it may
         /// precede the `submit` reply). Custody is then settled for good.
@@ -202,6 +207,8 @@ pub(crate) struct FileWire {
     epoch: u64,
     /// The negotiated capabilities: which snapshot feeds may be announced.
     capabilities: u64,
+    revision: u16,
+    frame_max_bytes: usize,
     /// Session's pre-admitted API role; bit 0 on a content bar is not enough.
     #[cfg(feature = "experimental-shared-ring")]
     panel: bool,
@@ -210,6 +217,7 @@ pub(crate) struct FileWire {
     root: Fid,
     events_fid: Fid,
     submit_fid: Fid,
+    frame_submit: Option<(Fid, u32)>,
     ack_fid: Fid,
     reusable_transactions: bool,
     transaction_fid: Option<Fid>,
@@ -231,6 +239,11 @@ pub(crate) struct FileWire {
     retained_event: Option<(u64, events::Event)>,
     retained_event_consumed: bool,
     ack_tag: Option<Tag>,
+    /// The current lean commit carries an unconfirmed ACK in its header word;
+    /// `queue_ack` holds off until that write answers.
+    folded_ack: bool,
+    /// Since when an automatic ACK has been held for a lean commit to carry.
+    ack_held_since: Option<Instant>,
     object_fetch: Option<ObjectFetch>,
     snapshot_failure: Option<crate::SnapshotFetchFailure>,
     pending_objects: [Option<ShellFileObjectPublished>; FEEDS.len()],
@@ -246,6 +259,12 @@ pub(crate) struct FileWire {
     pass: u64,
     /// New admission or an exhausted drive needs another local service pass.
     service_pending: bool,
+    /// Re-arm the `events` read only alongside a queued request or when the
+    /// caller is about to wait, so the re-arm shares the host's wake with
+    /// the next write instead of costing one of its own.
+    deferred_reads: bool,
+    /// The caller is about to wait: a deferred re-arm must go out now.
+    arm_reads: bool,
     /// Explicit dispatch time for this pass; absent for the convenience driver.
     dispatch_time: Option<Instant>,
     /// Monotonicity check for successive caller-supplied times.
@@ -530,19 +549,6 @@ impl FileWire {
                         transaction,
                         candidate,
                     },
-                )?;
-                Ok(self.stage_records(vec![bytes]))
-            }
-            Outbound::RetiringContentGroup(transaction, records, retire) => {
-                let candidate = assemble_candidate(&records)?;
-                let header = self.next_header(ShellFileKind::Candidate);
-                let bytes = encode_shell_file_candidate_with_retire(
-                    header,
-                    &ShellFileCandidate {
-                        transaction,
-                        candidate,
-                    },
-                    &retire,
                 )?;
                 Ok(self.stage_records(vec![bytes]))
             }

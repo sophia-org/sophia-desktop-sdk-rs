@@ -308,7 +308,7 @@ impl FileWire {
         if welcome.capabilities & options.required_capabilities != options.required_capabilities {
             return Err(ShellClientError::MissingCapability);
         }
-        crate::retire_on_present::validate_w2_welcome(options, &negotiated)?;
+        super::frames::validate_negotiated(options, &negotiated)?;
         if descriptor {
             super::descriptor::validate_negotiated(options, &negotiated)?;
         }
@@ -379,10 +379,30 @@ impl FileWire {
                 ));
             }
         };
+        let frame_submit = if transaction_fid.is_some()
+            && welcome.selected_revision == SHELL_FRAME_REVISION
+        {
+            let (tag, fid) = pipeline.walk(root, &[b"frame-submit"])?;
+            match wait_ok(&mut pipeline, tag, deadline)? {
+                Reply::Error(errno) if errno.0 == 2 => None,
+                Reply::Walk(qids) if qids.len() == 1 => {
+                    let tag = pipeline.lopen(fid, O_WRONLY)?;
+                    match wait_ok(&mut pipeline, tag, deadline)? {
+                        Reply::Lopen { iounit, .. } => Some((fid, iounit)),
+                        _ => return Err(ShellClientError::Protocol("frame-submit open refused")),
+                    }
+                }
+                _ => return Err(ShellClientError::Protocol("frame-submit lookup refused")),
+            }
+        } else {
+            None
+        };
         let wire = FileWire {
             pipeline,
             epoch: connection_epoch,
             capabilities: welcome.capabilities,
+            revision: welcome.selected_revision,
+            frame_max_bytes: super::frames::frame_max_bytes(&inbox),
             descriptor,
             #[cfg(feature = "experimental-shared-ring")]
             panel: role == "bar",
@@ -390,6 +410,7 @@ impl FileWire {
             root,
             events_fid,
             submit_fid,
+            frame_submit,
             ack_fid,
             reusable_transactions: transaction_fid.is_some(),
             transaction_fid,
@@ -407,6 +428,8 @@ impl FileWire {
             retained_event: None,
             retained_event_consumed: false,
             ack_tag: None,
+            folded_ack: false,
+            ack_held_since: None,
             object_fetch: None,
             snapshot_failure: None,
             pending_objects: [None; super::FEEDS.len()],
@@ -416,6 +439,8 @@ impl FileWire {
             progress: 0,
             pass: 0,
             service_pending: true,
+            deferred_reads: false,
+            arm_reads: false,
             dispatch_time: None,
             last_dispatch_time: None,
             early_submitted: None,

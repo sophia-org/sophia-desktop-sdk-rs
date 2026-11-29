@@ -1,5 +1,78 @@
 # Provenance
 
+## Already-ready request batching, 2026-11-06
+
+Internal scheduling change on signed `564be8c7`: apply one buffered journal
+event before retiring outputs and queuing ready ACK/submission requests. The
+Sophia contract copies and wire vocabulary are unchanged. API-PARITY.md records
+the C ordering counterpart, tests and device-free proof; native qualification
+is separate. No production feature or default is enabled by this checkpoint.
+
+## Complete-write SFT transport, 2026-11-06
+
+The optional `frame-submit` contract is copied verbatim from signed Sophia
+`205304b41f9a817c54979e4bb8b83f695adc3ff1`. `spec/SHA256SUMS` pins its bytes. Record layouts,
+capabilities and negotiation defaults are unchanged. See API-PARITY.md for the
+paired custody/error contract, caller storage rebuild requirement and preserved
+small-msize behavior. Source and device-free wire evidence is recorded in
+sophia-sft-combined-submit-01; this is not a native CPU improvement claim.
+Signed SDK imports and pinned producer integration are a separate checkpoint.
+
+
+## Terminal-only SFT, 2026-11-06
+
+Paired bases: Rust `b483e1ee9d79730705d372ffcebd47c7b12c4514`,
+C `0df720b0b1af7dd793f55b2bceac867bc1261b6b`.
+Required capability bit 19 opts an r13 SFT connection into terminal-only
+notices; bit 18 and existing image/content prerequisites remain mandatory.
+Both SDKs require an exact matching grant, refuse unsolicited/missing grants,
+accept terminal credit without a Prepared notice and reject Prepared under
+this option. Ordinary r13 behavior and all byte layouts remain unchanged.
+Caller-owned stream credit, source-release ownership and ACK batching are
+unchanged; there is no automatic retry with a weaker capability request.
+The bar, launcher, dock and descriptor negotiation masks preserve this option
+without granting any role or image authority it does not already require.
+
+Matching scripted negotiation and real journal tests cover the option,
+missing/unsolicited grant, missing SFT, terminal credit and illegal Prepared.
+Existing golden vectors and legacy lifecycle tests remain applicable. This
+checkpoint is device-free, not native qualification or default enablement.
+Host evidence: `~/.local/state/sophia-sft-terminal-only-implementation-01`.
+
+
+## SFT drained-image fallback, 2026-11-04
+
+Adds the explicit same-binding legacy image bridge after stream and source
+drain. The ordinary r13 entry-point guards, wire grammar and resource custody
+remain unchanged. See API-PARITY.md for paired bases, ownership and evidence.
+No host pins or producer/default negotiation are changed by this SDK checkpoint.
+
+## SFT owning stream credit, 2026-11-04
+
+Paired bases: Rust `a5481d1df3bee9851e181ec84dfb04ab340b4d32`,
+C `14e751d3b541056d080b8363a1dec66ebb2a64c8`. Fixed-size one-credit stream
+owners now join local queue acceptance with exact lifecycle correlation.
+The allocated wire grammar and low-level transport remain unchanged.
+See [stream parity](API-PARITY.md#sft-owning-stream-credit-2026-11-04) for
+close/expiry races, custody limits and the pending source/producer joins.
+Evidence and exact publication identities are recorded in
+`~/.local/state/sophia-frame-client-stream-01` and its publication receipt.
+No host SDK pin or production enablement changes in this checkpoint.
+
+## SFT typed client transport, 2026-11-04
+
+Paired source bases: Rust `bf8dc0142f5ee305779c78916edc3a960db19cc0`,
+C `1d4ab9db683c055914846d36dbaeb2f73fd21bd9`. The pinned SFT wire contract
+and goldens are unchanged. Typed whole requests and events now use the
+existing owning connection's bounded transaction and journal paths under
+explicit r13/bit-18 negotiation. Defaults remain unchanged.
+
+See [API parity](API-PARITY.md#sft-typed-client-transport-2026-11-04) for
+ownership, compatibility and the still-open stream/source/producer gates.
+`~/.local/state/sophia-frame-client-transport-01` records checks and source
+trees; its separate publication receipt records exact signed commits before
+any host import. No vendored source or product pins are changed here.
+
 ## Mapped ISB builder, 2026-10-18
 
 Adds in-place ISB construction to both SDKs: the Rust leaf crate `sophia-isb`
@@ -909,10 +982,41 @@ producer-completed LINEAR XRGB8888 DMA source custody and shell adapter APIs.
 The optional r10 contract comes from Sophia `b47a6a094b3cc5a4da0c1a720d32040dbe05dd8d`.
 See API-PARITY.md for descriptor ownership, paired C work and unclosed native
 evidence gates. Current owned-ring CPU uploads and the lock ISB plane remain.
-# W2 integration contract input
 
-The shell file KDL, lifecycle prose and
-`spec/golden/sophia-shell-retire-v1.tsv` are copied byte-for-byte from Sophia
-`f96437181bb4cd135d24b91bbde69c04c31a07ed` on `cpu/w2-integration`.
-This is an unreleased integration input, not a production W2 qualification.
-The allocation is r12 / bit 17; r11 / bit 16 remains assigned to draw.
+## Sophia Frame Transactions wire contract, 2026-11-04
+
+The SFT prose, schema and golden vectors are copied verbatim from signed Sophia
+commit `ced86c71ff001ab4e4130fc0dff40c71261da068`. `spec/SHA256SUMS` pins their bytes.
+This is explicit r13 / bit 18 vocabulary; existing client defaults remain
+unchanged. Codec work does not establish host admission, producer integration,
+C/Rust parity, native qualification or a performance improvement.
+
+The prose includes signed clarification `54c6c8c9107199ca89a8528247c5b552bd203d87`: surface indices
+are zero in the one-surface profile and embedded images fit the 4 MiB protocol
+maximum. Smaller registered capacity and allocation limits remain owner checks.
+
+Shell prose synchronized from signed Sophia `da653bd3d68c25c3357db0008d9d401143ce8732` before
+import: the SFT pointer now names its allocated, default-off contract, and the
+existing role-limit paragraph reflects the host grants. No wire layout, SDK
+limit value, owning-client behavior or negotiation default changes in this sync.
+
+## SFT owning copied-source join, 2026-11-04
+
+The owning image path now joins the pinned SFT FrameCommit with the existing
+D4 two-slot source protocol. No schema, authority or negotiation default changes.
+See API-PARITY.md for paired ownership, refusal and unknown-custody rules. Host
+pin import, concrete producers, model traces and native qualification remain open.
+
+## SFT worker-fill integration, 2026-11-04
+
+The existing worker-fill lineage is joined with SFT source admission without a
+new wire revision or dependency. API-PARITY.md records the C caller-ownership
+counterpart and remaining real-producer/host gates. Final paired revisions and
+tests are recorded in sophia-frame-worker-fill-01 and its publication receipt.
+
+## SFT initial retained resource establishment, 2026-11-04
+
+The existing ordinary Offer path can establish retained images before an output
+stream opens. The paired explicit initial-upload APIs preserve its source and
+host-admission contracts and leave every negotiation default unchanged. See
+API-PARITY.md; no new record, capability, renderer path or wire value is added.

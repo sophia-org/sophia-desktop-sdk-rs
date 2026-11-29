@@ -17,6 +17,7 @@ pub struct JournalEvent<'a> {
 pub enum JournalRecord<'a> {
     ObjectPublished(&'a ShellFileObjectPublished),
     Content(TransactionId, &'a ShellContentRecord),
+    Frame(&'a sophia_shell_protocol::shell_files::ShellFrameRecord),
     Native(&'a ShellFileNativeLauncherRecord),
     Descriptor(&'a ShellFileDescriptorRecord),
     IndicatorOutcome(TransactionId, &'a ShellIndicatorActivationOutcome),
@@ -30,6 +31,16 @@ impl ShellConnection {
     /// A retained head must be consumed before automatic delivery can resume.
     pub fn set_automatic_event_delivery(&mut self, enabled: bool) -> Result<(), ShellClientError> {
         self.wire.set_automatic_event_delivery(enabled)
+    }
+
+    /// Defer re-arming the `events` read until the next queued request or
+    /// the next `wait_for_io`/`dispatch` call, so a host that answers reads as
+    /// soon as it appends is woken once for the re-arm and the following
+    /// write together. Off by default. While enabled, a caller that sleeps on
+    /// the borrowed descriptor without `wait_for_io` or `dispatch` may wait
+    /// with no read outstanding; use those entry points before sleeping.
+    pub fn set_deferred_event_reads(&mut self, enabled: bool) -> Result<(), ShellClientError> {
+        self.wire.set_deferred_event_reads(enabled)
     }
 
     /// Borrow the same validated head across dispatches, without socket I/O.

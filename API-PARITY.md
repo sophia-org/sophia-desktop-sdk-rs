@@ -1,5 +1,84 @@
 # C and Rust SDK API parity
 
+## Already-ready request batching, 2026-11-06
+
+On Rust base `564be8c7a6c20b3100fd6345b2df7aa0b542737a`, each drive round
+applies its one buffered/consumed journal event before retiring completed
+outputs and queuing outgoing requests. This permits a now-eligible cumulative
+ACK and an already queued FrameCommit to share the pipeline's existing send.
+There is no batching delay, new record or public API. The request bytes, ACK
+holds, manual-ACK policy, retry/custody rules and I/O budgets remain unchanged.
+The change may send the newer ACK before the frame where the old scheduling
+sent that ACK afterwards; it still never acknowledges an unconsumed head.
+
+C `8b7beb3b9ae802b1a26ac51e42ae74b98601a7fc` updates its consumed watermark
+synchronously in `sophia_sf_client_event_consume`, so it has no deferred Rust
+head application to move. Its queued operations retain separate output slots;
+this is semantic/ordering compatibility, not a claim of equal syscall counts.
+No C implementation or ABI change is needed for this internal Rust scheduling
+change. Independent conformance remains the authority on custody, not sends.
+
+The failing-before scripted test changes two sends into one for an eligible
+ACK/frame pair. Controls cover retained heads, disabled automatic ACK and a
+zero-byte dispatch followed by progress without peer input. The actual producer
+fixture also exercises co-sent ACK/FrameCommit packets, with unchanged frame
+payloads. Evidence: `~/.local/state/sophia-sft-ready-batch-01`. No native CPU or
+owner-pass improvement is established by these device-free observations.
+
+## Optional complete-write SFT transport, 2026-11-06
+
+Paired bases: Rust `fd9330b64fb415dab8daacb769bcca835b546661`,
+C `1e3b5a607a7d891d127dd996a3cf466539f660ec`.
+Both clients probe write-only `frame-submit` after acquiring the reusable writer
+on an explicitly negotiated r13 connection. Only lookup ENOENT selects absence;
+other lookup/open errors terminate startup. A complete FrameCommit fitting
+msize minus 23 and iounit (zero means unbounded) uses one Twrite at offset zero.
+Other candidate kinds retain the existing pair path. Oversized records never
+enter the complete-write node. Existing size behavior is preserved: C fragments
+staging writes; Rust's ordinary queued lane refuses a record larger than msize
+before any record write, with DroppedUnsent custody. This existing capability
+difference is not fixed or hidden by the optimization; matching small-msize tests
+pin the two behaviors. Node-iounit fallback is exercised in both clients.
+
+No function signature, new opcode, automatic r13 opt-in, credit or ACK-policy
+change. C's caller-allocated private state grows; rebuild consumers and foreign
+bindings against the matching header and library before integrating this SDK.
+The complete bytes stay owned by the pending submission through EAGAIN retries.
+Full Rwrite and Submitted preserve existing custody semantics and reply-order
+handling; short/contradictory replies or unknown disconnect never switch routes.
+Definitive refusal still clunks staging, ESTALE ends the connection, and accepted
+custody still requires its covering journal ACK before another record.
+
+The caller's buffers and lifetimes are unchanged (Rust owned outbox, C bounded
+caller storage). After definitive refusal C reopens the writer before the next
+record; Rust opens it with that record, which may use the old pair once. Both
+routes are allowed and neither repeats an uncertain submission. Independent
+scripted peer tests cover payload identity, absent/iounit fallback, discovery
+errors, backoff, both reply orders, refusal and uncertain custody. Host tests and
+real-producer counting are separate gates, not a CPU performance claim.
+
+
+## Terminal-only SFT, 2026-11-06
+
+Paired bases: Rust `b483e1ee9d79730705d372ffcebd47c7b12c4514`,
+C `0df720b0b1af7dd793f55b2bceac867bc1261b6b`.
+Required capability bit 19 opts an r13 SFT connection into terminal-only
+notices; bit 18 and existing image/content prerequisites remain mandatory.
+Both SDKs require an exact matching grant, refuse unsolicited/missing grants,
+accept terminal credit without a Prepared notice and reject Prepared under
+this option. Ordinary r13 behavior and all byte layouts remain unchanged.
+Caller-owned stream credit, source-release ownership and ACK batching are
+unchanged; there is no automatic retry with a weaker capability request.
+The bar, launcher, dock and descriptor negotiation masks preserve this option
+without granting any role or image authority it does not already require.
+
+Matching scripted negotiation and real journal tests cover the option,
+missing/unsolicited grant, missing SFT, terminal credit and illegal Prepared.
+Existing golden vectors and legacy lifecycle tests remain applicable. This
+checkpoint is device-free, not native qualification or default enablement.
+Host evidence: `~/.local/state/sophia-sft-terminal-only-implementation-01`.
+
+
 ## Mapped ISB builder, 2026-10-18
 
 Both SDKs build an ISB in place, so producers fill pixels without a staging
@@ -889,24 +968,6 @@ rules in `spec/`, checked by `spec/SHA256SUMS`. C comparison source:
 | Terminal connection | Poll interests become zero; inspect session state/error | `io_interest()` returns a terminal error | Stop monitoring; drain already received events and inspect custody. No automatic reconnect or replay. |
 | Convenience wait | Caller composes poll, timer and dispatch | `wait_for_io` | Rust retains its existing convenience method. |
 
-Rust convenience-wait correction, 2026-11-03 (base
-`d70e77a08d610a3c6bf8ef3dd7d1408fc7eeed30`): if the initial drive processes a
-journal event, `wait_for_io` returns before sleeping so the caller can inspect
-updated adapter state. SlotReleased is routed to the ring adapter without a
-content-inbox record; previously the drive could settle an offer and then sleep
-until the caller's timeout. The regression delivers SlotReleased between the
-caller's state check and the helper's drive, with automatic ACK both on and off,
-and verifies that a later quiet wait still blocks. No wire, custody, timeout or
-ACK policy changes. Non-journal-only state transitions are outside this fix.
-
-C comparison: `a79808950ac2b71881a674a0972ed347b9cc16bd` exposes separate
-`sophia_ss_dispatch` and polling operations; it has no corresponding blocking
-convenience helper or hidden second drive. Its existing `owned_ring_session.h`
-scenario in `shell_image_test` checks that dispatch consumes SlotReleased,
-leaves no application event, and exposes the released/adoptable slot. No C
-implementation change is needed. This SDK regression does not establish the
-cause of a particular native stall, native qualification or a CPU saving.
-
 Rust checks: `external_loop_interest_tracks_queued_bytes_and_buffered_replies`,
 `external_loop_drains_local_events_and_does_not_watch_idle_writability`,
 `external_loop_stops_monitoring_a_closed_connection`, malformed-reply poison
@@ -1573,30 +1634,404 @@ native adoption and CPU compatibility. Final paired revisions belong in Sophia's
 verified snapshot manifests. These checks prove packet shape and custody only.
 Real GPU completion, device identity, immutable capture and performance remain
 t339 native qualification gates.
-# W2 integration checkpoint (unreleased)
 
-Shell r12 / bit 17 follows Sophia's allocation ledger. The candidate codec,
-exact retirement capability gate and r10/r11/r12 owned-ring mapping now have
-matching C entry points and a shared nine-record corpus in
-`spec/golden/sophia-shell-retire-v1.tsv`. Image mapping does not imply draw or
-retirement permission; unallocated later revisions establish no mapping.
+## SFT passive codec parity, 2026-11-04
 
-This is partial integration, not production qualification. The Rust prototype
-client and its lifecycle helper have been carried forward. C commit `e7d2e18`
-adds bounded Candidate submission with byte-identical EAGAIN retry and a
-caller-owned retirement tracker. Host wiring and protected/native qualification
-remain unfinished. Draw-plus-W2 and other role/source combinations remain
-unqualified. Neither this checkpoint
-nor successful codec tests closes SDK parity. Existing clients keep explicit
-retirement. Do not enable a live W2 profile from this unreleased work.
+The independently implemented C and Rust codecs use the signed Sophia r13
+contract and its 16 exact wire vectors. Neither language delegates to the other.
 
-The paired image-adapter checks now exercise shell r10, r11 and r12 with owned
-ring, plus r12 with W2, both when attached before negotiation and after readiness.
-Every case keeps image protocol r10, transfers a real ISB descriptor through the
-local scripted endpoint, and waits for exact ResourceStatus and SlotReleased
-settlement. Adapter options reject unallocated r13; the W2 image convenience
-path requests exactly r12. Ordinary W2 negotiation can offer a range but accepts
-only selected r12, the requested capabilities plus work-area reservation, and
-never an unsolicited W2 grant. The ordinary revision-specific record codecs
-remain bounded; only the image adapter maps these shell revisions to image r10.
-These are device-free SDK tests, not live-host or performance evidence.
+| Operation | Rust | C |
+| --- | --- | --- |
+| Values | `ShellFrameRecord`, `ShellFrameCommit`, `ShellFrameStreamKey` | `sophia_sft_record`, `sophia_sft_commit`, `sophia_sft_key` |
+| Size | `shell_frame_record_bytes` | `sophia_sft_record_bytes` |
+| Encode | `encode_shell_frame_record` | `sophia_sft_encode` |
+| Decode | `decode_shell_frame_record` | `sophia_sft_decode` |
+| Submission receipt | `*_shell_file_submitted_at_revision` | `sophia_sf_*_revision` |
+
+All entry points require explicit revision 13. SFT itself requires negotiated
+content authority, owned-ring bit 15 and bit 18, checked by the connection rather
+than inferred from bytes. The old/default codecs still refuse the new kinds.
+An r13 Submitted receipt preserves the actual Open/Close/Commit kind. Existing
+client negotiation and producer APIs do not enable SFT.
+
+Both codecs check the complete record/granted byte ceiling before reading scene
+rows, the exact one-surface/count/optional-payload layout, zero reserved fields,
+grant/output/allocation/facts coherence, two-slot source shape, the 4 MiB absolute
+image bound, predecessor exclusion, refusal kinds and Prepared/terminal credit
+rules. Registered capacity, fresh authority, allocation limits, admission and
+exactly-once completion remain host duties.
+
+Rust decoding owns its scene vectors; encoding writes into one allocated buffer
+without copying rows or building a temporary candidate. C uses fixed-size,
+caller-owned values/buffers, allocates nothing, and does not borrow decoded input.
+C input/output buffers must not overlap. Invalid input leaves C output unchanged;
+an invalid value or short encode buffer leaves destination and written unchanged.
+
+Evidence: `~/.local/state/sophia-frame-sdk-codecs-01`. Shared goldens and targeted
+refusals cover all seven record kinds and all image/retirement flag combinations;
+12,056 deterministic mutations agree, and accepted cases round-trip canonically.
+Tests also cover maximum row counts and explicit-r13 submission receipts. The C
+parser path passes ASan/UBSan using system Clang. Full SDK checks and exact source
+identities are recorded in the evidence receipt and the separate push receipt.
+
+This is passive wire-codec parity only. It is not owning-session/producer parity,
+production-export admission, fragmented-write/backpressure qualification, model
+trace validation, or native performance/security acceptance. Those gates remain
+open before host exposure or default enablement. No SDK vendor pin changes here.
+
+## SFT typed client transport, 2026-11-04
+
+Both owning connections can explicitly negotiate r13 with content authority,
+owned-ring bit 15 and SFT bit 18. Neither default negotiation changes. Both
+refuse missing authority or Limits, unsolicited SFT, and the incompatible
+sealed-image, DMA-BUF, draw-list and W2 bits. Bar, dock, launcher and descriptor
+startup use their existing role policy as well as this SFT gate.
+
+Rust exposes `ShellConnection::reserve_frame`, `enqueue_frame` and `take_frame`;
+manual delivery exposes `JournalRecord::Frame`. C uses the existing
+`sophia_ss_reserve`/`commit`/`submit` and `sophia_ss_event`/`consume` with
+`sophia_sf_record.value.frame`. The explicit `_revision` C codecs also accept
+these values at r13; the default codecs still refuse them. Passive C types now
+live in `sophia_shell_frame_types.h`, shared by the codecs and file client.
+Rebuild C consumers and bindings against matching headers and libraries: the
+public record union has grown. Rust exhaustive matches on journal records must
+handle the new variant.
+
+Open, Close and Commit each occupy one whole transaction in the existing
+bounded queue. A Commit's embedded image is not separately submitted as a
+legacy image offer. Requests must fit both the absolute 8192-byte ceiling and
+the granted candidate-byte limit. Caller input remains owned by the caller on
+refusal; a cancelled reservation sends nothing. Queue admission and Submitted
+custody do not grant frame credit. EAGAIN retries the same submit identity and
+staged bytes without rewriting the transaction. Disconnect keeps the existing
+unknown-custody rule; never replay an uncertain request into another connection.
+
+Frame events use the shared journal sequence and ACK boundary. Manual delivery
+keeps an event until consumed; automatic delivery queues a typed event once.
+Malformed or wrong-epoch events fail closed before any later buffered event.
+The low-level typed API does not correlate a terminal with an owning stream:
+the caller must match the full stream key and candidate generation before
+using a returned credit, whose owner-clock deadline is opaque to the client.
+
+Evidence: `~/.local/state/sophia-frame-client-transport-01`. Independent scripted
+9P tests cover exact negotiation, all four Commit layouts, whole custody,
+reservation cancellation, retry without restaging, granted-byte refusals,
+manual ACK retention, queue-full refusal and malformed-event quarantine.
+Existing queue/custody suites also run on both implementations.
+
+This is a typed transport checkpoint, not a complete owning SFT producer.
+Stream-credit/key tracking and the embedded-image adapter ownership join are
+still pending; the image adapter remains restricted to its existing revisions.
+There is no production export enablement, SDK pin update, native run, trace
+validation or performance claim in this checkpoint.
+
+## SFT owning stream credit, 2026-11-04
+
+Rust `FrameStream` and C `sophia_ss_frame_stream` now own one frame credit and
+completion correlation for a stream binding. Open/Commit/Close use the existing
+connection and queue; their owners change only after queue admission succeeds.
+No new socket, thread, timer, allocation or independently renewed credit is added
+by this state machine. The caller supplies grant-wide monotonically increasing
+stream/candidate identities; separate owners do not allocate identities globally.
+
+Open starts without credit. Only the matching Opened grants it. Commit reserves
+it after queue acceptance; neither Submitted nor Prepared returns it. A matching
+terminal returns at most one provisional credit when its owner-clock deadline is
+nonzero and the stream is still Open. The deadline is never compared with client
+time. A typed Commit refusal releases the local reservation, since the host did
+not spend credit, but the local candidate generation stays spent. A refused Open
+does not spend its proposed stream id. Shape/binding/queue refusals leave the
+owner unchanged; malformed, duplicate or mismatched observations enter Unknown
+and preserve outstanding work without admitting more.
+
+Close stops admissions immediately after its queue acceptance. Closed may arrive
+before or after an accepted frame's terminal; both must drain before reopening.
+An automatic Closed uses the opening transaction and can race a queued explicit
+Close. The outstanding close reply must drain too, normally via FrameRefused.
+A refused Close is retryable but never reopens admissions. Close uses a transaction
+distinct from Open, so automatic expiry stays distinguishable. Reopening retains
+local identity high-waters and stays within the same grant. Disconnect/revocation
+enters Unknown permanently; never recreate or reset an owner to evade custody.
+
+Route SFT events in journal order exactly once; this API does not consume or ACK
+them, update native presentation targets, render, or retire resources. C fields
+are SDK-owned and initialized once to zero; do not copy a live owner. Rust is
+owned and non-Clone. These are frame-control obligations only: source-slot and
+resource owners remain independent, and `frame_work_drained`/`frame_drained` do
+not establish source release or resource reclamation. Embedded-image reservation,
+stream/source atomic queue admission, real producer integration and model trace
+validation remain the next gates. The transport's low-level APIs remain available
+for conformance; they do not inherit this owner automatically.
+
+Evidence: `~/.local/state/sophia-frame-client-stream-01`. Paired scripted 9P tests
+cover single credit, queue rollback, Prepared, duplicate and wrong-tuple terminals,
+refusals, both close/terminal orders, automatic-close/explicit-close races,
+reopening and authority loss. No host pin update, default enablement, native
+launch or performance claim. This extends the typed transport checkpoint; it
+does not declare the complete SFT owning producer ready.
+
+## SFT copied-source admission join, 2026-11-04
+
+Explicit r13 clients can now attach the existing owned-ring image adapter with
+exactly two slots. Negotiation remains opt-in: content, owned-ring and SFT must
+be requested and granted; sealed, DMA, draw and retire-on-present capabilities
+remain excluded. Discovery, D4 registration and the descriptor handoff retain
+the r10 image-channel mapping. Separate legacy Offer submission is refused on
+this connection; the whole FrameCommit contains its single copied-source offer.
+
+Rust `FrameStream::submit_ring` takes a Commit without an image and fills a free
+mapped slot directly through a closure. It validates the binding and exact
+embedded offer, reserves the existing queue, then publishes the generation word,
+queues the frame and reserves credit without intervening I/O or fallible work.
+A refused queue or unwinding fill spends no offer, slot generation, candidate or
+credit; the supplied record is restored before the fill runs. The lower-level
+`RingSlotFill::offer` preview and allocation-free `commit_offer` support this
+join; a preview must never be sent before publication succeeds.
+
+C `sophia_ss_frame_submit_ring` joins the same ownership using a caller-filled
+free slot from `sophia_ss_image_ring_pixels`. It restores the supplied record,
+queues validated bytes without pumping, publishes the slot and reserves credit,
+then runs the existing nonblocking pump. All validation/capacity failures precede
+publication. The public image state grew; rebuild C clients with matching headers. Rust
+source failures use the added `ShellClientError::Image(ImageAdapterError)` variant;
+exhaustive error matches must handle it.
+Both APIs return the ordinary custody ticket and an offer id. Caller storage
+must not be modified while owned, including after local timeout.
+
+Submitted proves transport custody only. Prepared or a terminal proves frame
+admission but never releases pixels. Only matching ResourceStatus followed by
+exact SlotReleased settles an admitted source. A matching FrameRefused before
+admission, or a definitive transport refusal, can release a source that has no
+admission/status evidence; its offer and generation remain spent. A contradictory
+refusal after Prepared/status, wrong correlation, unavailable custody or journal
+loss fails closed and preserves Unknown source ownership. A semantic refusal
+may restore frame credit; a transport failure does not. Continue routing every
+frame event to the stream owner and retain source/resource owners separately.
+
+Independent scripted 9P peers with real SEQPACKET/mapped-ring handoff cover
+queue rollback, exact embedded bytes/no legacy Offer, credit reservation, both
+busy slots, exact release, refusal/retry identities, Prepared-before-refusal,
+wrong correlation and disconnect. Rust also checks fill unwind. These are
+SDK conformance checks, not host import, real Lom/reference producer adoption,
+model trace validation, native qualification or a performance result.
+
+## Worker-owned ring fills, October 30, 2026 — C parity recorded
+
+Rust source `5d89565266c3a066c32c2eebac6fad40dc1d0a66`, based on
+`0706ea2c78cd16ba59ed209620354f30a2c78906`, adds `OwnedRingSlotFill` and
+shell-client acquire/commit/abort operations. The worker owns the mapping;
+the owner continues protocol dispatch. Failed commits retain the loan, explicit
+abort spends nothing, and abandoned loans fault the ring without reclaiming
+memory from a live worker. Successful commit still requires status plus exact
+SlotReleased before reuse/adoption. README documents the caller's deadline and
+completion-wake obligations. There are no new wire records or capabilities.
+
+Read-only C comparison: signed `3ccc7d04c28309ebed6fd53f399af7c7a5682d80`.
+`src/shell_session/ring.c` already separates `sophia_ss_image_ring_pixels`
+from `sophia_ss_image_ring_offer`. The former returns a raw payload pointer for
+a free slot; it does not reserve that slot. The latter rechecks readiness,
+identity/layout and control capacity before offering. `sophia_ss_image_close`
+unmaps the memory through `sophia_ip_ring_close`.
+
+C counterpart: signed `9adb3c5b83a52baf2a8728cb10fcf821d1d6729b` (tree
+`cd509040abad184ee9afdf1a7d1ee01a77accfa8`, parent `3ccc7d0`). It adds no C
+public API, ABI or production behavior. `sophia_shell_image.h` and
+`OWNED-RING-WORKER.md` document caller-owned custody, and
+`src/tests/owned_ring_worker.h` adds real-pthread scenarios to
+`shell_image_test`. The exact tested tree passed `make check` (74 test
+binaries), including five worker scenarios:
+- owner dispatch with a worker parked mid-fill, then exact SlotReleased,
+  forget and a second real fill;
+- local abort and validation refusal without spending an offer ID or slot
+  generation;
+- control-write backpressure (`AGAIN`) and retry with payload and header
+  unchanged;
+- session loss while the worker still holds the payload;
+- image-channel closure while the worker still holds the payload.
+
+It also passed the Nim binding check. Three source mutations were killed
+(unmap on ring failure, pixels for a non-FREE slot, offer after CLOSED), and the
+source was restored to the base blob. The SIGSEGV kill site of the unmap mutant
+is inferred, not traced.
+
+This is **behavioral parity under documented caller ownership**, not equal
+enforcement. Rust's `OwnedRingSlotFill` excludes competing uploads, binds
+producer instance and byte length, carries the mapping past producer
+destruction, and faults the ring when a live loan is dropped. In C:
+- `ring_pixels` reserves nothing, and the caller enforces one fill per image
+  with no other pixels/offer call meanwhile;
+- the worker calls no SDK function;
+- completion must hand off with a real synchronization edge;
+- the owner offers exactly the rendered geometry after revalidating identity;
+- no saved result is offered across close/init;
+- `sophia_ss_image_close`, reinit and destruction wait for the worker join,
+  because image close unmaps immediately while dispatch and disconnect do not.
+
+The C fixtures prove the valid sequence, not refusal of misuse.
+
+**Still open:** each C or Rust consumer (including Lom) must qualify its own
+completion, stale-result, cancellation, wake and destruction paths. Native
+presentation, default adoption and performance are unqualified. This record
+alone does not update Sophia's verified SDK pins or promote production direct
+fill.
+
+## SFT worker-fill integration, 2026-11-04
+
+The SFT branches now retain the worker-fill contract already used by Lom:
+Rust's signed `99b05e345be34678128733bf0166ded85b06239a` lineage and C's signed
+`9adb3c5b83a52baf2a8728cb10fcf821d1d6729b` caller-ownership proof. Rust offers
+`FrameStream::submit_ring_fill` for a returned `OwnedRingSlotFill`; C uses its
+existing `sophia_ss_frame_submit_ring` after synchronizing with the fill worker.
+Neither path adds a pixel copy or changes the wire grammar.
+
+Rust validates the producer instance and exact loan length before queueing. Both
+reserve the whole frame before publishing the source generation and spending
+credit. Queue pressure retains the completed bytes for retry without rerendering.
+No separate legacy Offer is emitted. Prepared and terminal credit remain separate
+from ResourceStatus/SlotReleased, and conflicting admission/refusal evidence
+keeps the source Unknown. Rust's legacy owned-fill commit is refused on r13, as
+its other legacy upload methods already are. Acquire and explicit abort still
+work; no abandoned worker mapping is reclaimed by protocol dispatch.
+
+The new paired tests drive the real 9P/image-channel fixtures while a worker is
+parked mid-fill, then join it, refuse admission under queue pressure, retry the
+same bytes and require exact source release. Rust also checks foreign and wrong-
+length loans, pre-admission refusal and contradictory Prepared evidence. The C
+worker obeys OWNED-RING-WORKER.md: it calls no SDK function and joins before close.
+Rust enforces unique loan ownership; C caller discipline remains a documented
+requirement, not an equivalent memory-safety guarantee.
+
+Evidence and exact paired revisions: `~/.local/state/sophia-frame-worker-fill-01`
+and its publication receipt. The r13 legacy fallback policy still needs to be
+joined with per-output stream drain during real producer integration; this API
+alone does not enable a legacy offer on an r13 connection. Real Lom/reference
+adoption, host negotiation, trace validation and native qualification remain
+open. No performance or production-enable claim.
+
+## SFT drained-image fallback, 2026-11-04
+
+Rust `FrameStream::commit_legacy_ring_fill` and C
+`sophia_ss_frame_legacy_ring_offer` explicitly resume ordinary owned-ring uploads
+on the same r13 connection after that output stream closes and drains. Both
+require the exact grant, output, allocation and facts binding. No pending or
+Unknown SFT source may remain for the output: frame completion and Closed alone
+do not release pixels. Source status plus exact SlotReleased remains necessary.
+The ordinary legacy entry points still refuse r13; no protocol or ABI layout
+changes are introduced.
+
+Successful admission emits the existing legacy Offer and preserves registered
+ring storage and accepted resources. Follow normal image settlement and then
+FrameDemand/FramePermit/Candidate. This operation grants no frame credit and
+never reconnects. Keep that output binding on legacy submission until a new
+binding is selected; the actual producer owns this policy. It must freshly
+validate render identity, retain the displayed lease, and finish source drain.
+The host independently checks mode at admission; a client check is not authority.
+
+Rust refusal retains the completed `OwnedRingSlotFill`; success makes it inert.
+C returns the existing `SOPHIA_IPR_*` image result codes and preserves its
+caller-owned slot rules: synchronize worker completion before offering and join
+before closing/unmapping. Neither implementation adds a staging pixel copy.
+Paired tests cover Open, Closed with a frame still outstanding, terminal before
+source release, Accepted without release, exact release, the normal legacy
+Offer bytes and settlement, wrong binding, empty/Unknown owner, and connection
+closure without consuming the filled storage.
+
+Paired source bases are Rust `397a94bab26dc7fe459e98d1d574ee3622398519` and
+C `8d1fb091a3407e5bb65a7f484ed29b9154cae8b4`. Evidence and exact publication
+revisions are recorded in `~/.local/state/sophia-frame-image-fallback-01` and
+its adjacent publication receipt. Real producer integration, host import,
+production negotiation, runtime traces and native qualification remain open.
+
+## SFT initial retained images, 2026-11-04
+
+Rust `FrameStream::commit_initial_ring_fill` and C
+`sophia_ss_frame_initial_ring_offer` establish existing owned-ring resources
+before the output owner's first Open. They require an unused, Closed owner and
+an explicit key matching the upload and current grant. Opening, Open, Closing,
+previously opened Closed, and Unknown owners refuse without spending the source.
+Ordinary r13 image-upload APIs remain disabled; the host independently checks
+that no open/draining stream owns the output before scheduling any legacy copy.
+
+Initial establishment is not an unsupported-frame fallback: it grants no credit
+and selects no frame path. Settle these ordinary uploads before opening SFT;
+then retained layers can coexist with its at-most-one new image per frame.
+Never replace an owner to bypass Unknown or a live stream. Once an active SFT
+update is unsupported, use the separate drain-before-fallback API and keep that
+binding on legacy. Neither API flattens regions, discards resources or reconnects.
+
+Both implementations reuse the fallback upload validation and pending/unknown
+SFT-source checks. Rust returns an inert worker fill only on admission; C retains
+its existing caller-synchronized mapping lifetime. Tests independently upload and
+settle three resources before Open, reject a mismatched key and post-Open/Unknown
+use, and prove that initial uploads do not mint credit or send stream controls.
+This is SDK preparation for the real Lom producer, not native qualification.
+
+## Journal progress before a readiness sleep, SFT branch (2026-11-04)
+
+The r13 branch carries forward the wait correction reviewed in Rust c7bde621.
+`ShellConnection::wait_for_io` snapshots journal progress before its internal
+I/O pass and returns if that pass handled a journal event, even when an image
+transition did not add a content-inbox item. Callers can inspect SlotReleased
+settlement before another sleep. The real socket regression fails on b483e1e
+with a two-second wait and passes with automatic ACK both enabled and disabled;
+an already-settled idle follow-up still blocks. Wire, custody, credit, deadlines
+and ACK policy are unchanged. Adapter-socket-only transitions remain outside
+this correction; no native stall cause or performance result is inferred.
+
+C comparison 0df720b0b1af7dd793f55b2bceac867bc1261b6b has caller-composed
+poll/dispatch and no hidden convenience drive before sleep (see the event-loop
+matrix). No C implementation change is needed. No host SDK snapshot is changed
+by this checkpoint; the native reference peer explicitly pins the corrected SDK.
+
+## SFT lean commits, bit 20 (2026-11-07)
+
+`SHELL_FRAME_LEAN_CAPABILITY` (`1 << 20`) is an explicitly required r13 option
+on top of terminal-only; a request with bit 20 and without bit 19 is refused
+before connecting, and the grant must echo both bits exactly. Under the
+option a complete FrameCommit written to `frame-submit` carries the automatic
+cumulative ACK in its header sequence word (0 when nothing new is handled),
+and its exact-count Rwrite alone settles `Custody::Submitted`; a Submitted
+record naming such a commit is a protocol error. Open, Close and any commit
+on the paired `transaction`+`submit` path keep their Submitted record, zero
+word and the covering ACK queued ahead of the writer. The header word is
+confirmed only by the exact Rwrite; any other reply rolls the queued value
+back to the confirmed one and a retry re-folds a fresh bound, so repeats are
+idempotent and values monotone. The client keeps one ACK in flight: no
+header word while a standalone `ack` is pending and no standalone `ack`
+while a folded commit is pending.
+
+With automatic ACK a lone ACK is held for `LEAN_ACK_HOLD` (250 ms, well under
+the host's 2 s progress timeout) so the next commit can carry it; the hold
+deadline joins `wake_deadline`, so `wait_for_io` wakes to send it when no
+commit follows. Manual ACK policy and disconnect classification (a commit on
+the wire at disconnect is Unknown) are unchanged. The protocol codec accepts
+a nonzero sequence word only on a FrameCommit candidate; every other
+candidate keeps the zero rule.
+
+C comparison: the C client has no automatic ACK, so it has no hold. Under
+lean, `sophia_ss_submit` records the session's current ACK limit and the
+next complete commit carries it; `sophia_sf_client_ack` and `ack_through`
+answer `SOPHIA_9P_BUSY` while a folded commit is in flight. A caller that
+wants the saving acknowledges only when no commit will follow. A definitive
+refusal of a folded commit leaves `acked_sequence` unmoved; the caller's next
+`ack` re-covers it (an older `ack_through` after that can draw EINVAL from
+the host, as it always could). Same wire bytes, custody results and refusal
+classes; no native performance claim.
+
+## Deferred `events` re-arm, 2026-11-07
+
+`ShellConnection::set_deferred_event_reads(true)` (off by default) stops the
+client from re-arming its `events` `Tread` in the pass that drained the
+previous reply. The re-arm is queued behind the next request written in a
+drive round (both leave in one write) or in the pass that `wait_for_io` or
+`dispatch` begins, so a host that answers reads as soon as it appends is
+woken once for the re-arm and the following write together. Custody, ACK
+folding, event order and the one-outstanding-read rule are unchanged; a
+caller that sleeps on the borrowed descriptor without those entry points
+may wait with no read outstanding, which the method documents.
+
+C comparison: not ported. The C client issues its events read from its own
+stage machine and has no equivalent entry point yet; this is a measurement
+option for the Rust reference peer, and the gap is recorded here until the
+option is adopted or dropped. Same wire bytes and refusal classes; no native
+performance claim.
