@@ -384,6 +384,8 @@ impl FileWire {
             epoch: connection_epoch,
             capabilities: welcome.capabilities,
             descriptor,
+            #[cfg(feature = "experimental-shared-ring")]
+            panel: role == "bar",
             native_launcher,
             root,
             events_fid,

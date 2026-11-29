@@ -260,6 +260,8 @@ struct Handshake {
     ack: Fid,
     iounit: u32,
     epoch: u64,
+    #[cfg(feature = "experimental-shared-ring")]
+    panel: bool,
     descriptor: bool,
     native: bool,
     bytes: Vec<u8>,
@@ -307,6 +309,8 @@ impl Handshake {
             ack: Fid::NOFID,
             iounit: 0,
             epoch: 0,
+            #[cfg(feature = "experimental-shared-ring")]
+            panel: false,
             descriptor: false,
             native: false,
             bytes: Vec::new(),
@@ -468,6 +472,10 @@ impl Handshake {
                 if self.bytes.contains(&b'\n') {
                     let (epoch, role) = crate::parse_files_api(&self.bytes)?;
                     self.epoch = epoch;
+                    #[cfg(feature = "experimental-shared-ring")]
+                    {
+                        self.panel = role == "bar";
+                    }
                     self.descriptor = role == "descriptor";
                     self.native = role == "launcher";
                     self.candidate = encode_shell_file_negotiate(
@@ -634,6 +642,8 @@ impl Handshake {
             pipeline: self.pipeline,
             epoch: self.epoch,
             capabilities: welcome.capabilities,
+            #[cfg(feature = "experimental-shared-ring")]
+            panel: self.panel,
             descriptor: self.descriptor,
             native_launcher: self.native,
             root: self.root,

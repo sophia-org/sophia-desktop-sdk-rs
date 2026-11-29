@@ -5,6 +5,12 @@ fn pipeline() -> Pipeline {
     Pipeline {
         #[cfg(feature = "experimental-shared-ring")]
         ring: None,
+        #[cfg(feature = "experimental-shared-ring")]
+        upgrade: None,
+        #[cfg(feature = "experimental-shared-ring")]
+        discovery_done: false,
+        #[cfg(feature = "experimental-shared-ring")]
+        control_prefix: None,
         stream,
         limits: PipelineLimits::default(),
         msize: PipelineLimits::default().msize,

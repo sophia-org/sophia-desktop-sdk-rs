@@ -203,6 +203,8 @@ pub(crate) struct FileWire {
     /// The negotiated capabilities: which snapshot feeds may be announced.
     capabilities: u64,
     /// Session's pre-admitted API role; bit 0 on a content bar is not enough.
+    #[cfg(feature = "experimental-shared-ring")]
+    panel: bool,
     descriptor: bool,
     native_launcher: bool,
     root: Fid,
@@ -739,13 +741,25 @@ impl FileWire {
 
 #[cfg(feature = "experimental-shared-ring")]
 impl FileWire {
-    pub(crate) fn install_experimental_ring(
+    pub(crate) fn control_ready(
         &mut self,
-        conditional: bool,
-        deadline: std::time::Instant,
+        side: std::os::fd::BorrowedFd<'_>,
+        id: [u64; 5],
+        now: Instant,
     ) -> Result<(), ShellClientError> {
-        Ok(self
-            .pipeline
-            .install_experimental_ring(self.root, conditional, deadline)?)
+        if self.panel {
+            self.pipeline
+                .discover_control_ring(self.root, side, id, now)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn control_events(&self) -> sophia_image_producer::ReadyEvents {
+        sophia_image_producer::ReadyEvents(self.pipeline.control_interest().bits())
+    }
+    pub(crate) fn control_deadline(&self) -> Option<Instant> {
+        self.pipeline.control_deadline()
+    }
+    pub(crate) fn uses_control_ring(&self) -> bool {
+        self.pipeline.uses_control_ring()
     }
 }

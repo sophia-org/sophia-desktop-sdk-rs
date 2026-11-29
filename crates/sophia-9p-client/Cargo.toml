@@ -16,7 +16,7 @@ sophia-9p-records = { workspace = true }
 workspace = true
 
 [dependencies.sophia-ring-transport]
-path = "../../../sophia-redox-rings/crates/sophia-ring-transport"
+path = "../sophia-ring-transport"
 optional = true
 
 [features]

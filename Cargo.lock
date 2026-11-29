@@ -161,13 +161,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sophia-linux-peer"
-version = "0.1.0"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "sophia-lock-client"
 version = "0.4.0"
 dependencies = [
@@ -230,10 +223,10 @@ version = "0.4.0"
 
 [[package]]
 name = "sophia-ring-transport"
-version = "0.1.0"
+version = "0.4.0"
 dependencies = [
+ "libc",
  "rustix",
- "sophia-linux-peer",
 ]
 
 [[package]]
