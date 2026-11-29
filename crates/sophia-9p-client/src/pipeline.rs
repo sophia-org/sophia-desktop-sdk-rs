@@ -308,17 +308,37 @@ fn reply_footprint(reply: &Reply) -> usize {
         }
 }
 
-#[cfg(feature = "experimental-shared-ring")]
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_has_atomic = "64"
+))]
 mod control;
 
 pub struct Pipeline {
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     upgrade: Option<control::Upgrade>,
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     discovery_done: bool,
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     control_prefix: Option<usize>,
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     ring: Option<sophia_ring_transport::RingStream>,
     stream: UnixStream,
     limits: PipelineLimits,
@@ -385,13 +405,29 @@ impl Pipeline {
 
     fn negotiated(stream: UnixStream, limits: PipelineLimits, msize: u32) -> Self {
         Self {
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             ring: None,
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             upgrade: None,
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             discovery_done: false,
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             control_prefix: None,
             stream,
             limits,
@@ -743,7 +779,11 @@ impl Pipeline {
         if self.poisoned {
             return Err(PipelineError::Poisoned);
         }
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         if let Some(ring) = &self.ring {
             if budget.read_calls > 0
                 && budget.read_bytes > 0
@@ -752,13 +792,20 @@ impl Pipeline {
                     .map_err(io_err)?
             {
                 budget.read_calls -= 1;
-                ring.consume_notification().map_err(io_err)?;
+                match ring.consume_hints(budget.read_bytes) {
+                    Ok(count) => budget.read_bytes -= count,
+                    Err(error) => return Err(self.poison(io_err(error))),
+                }
             }
             ring.begin_service();
         }
         self.write_output(&mut budget.write_bytes, &mut budget.write_calls)?;
         self.read_input(&mut budget.read_bytes, &mut budget.read_calls)?;
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         if self.upgrade.is_some()
             && let Err(e) = self.advance_control(budget, _now.unwrap_or_else(Instant::now))
         {
@@ -771,7 +818,11 @@ impl Pipeline {
     /// queueing requests, polling or draining replies. A buffered reply needs
     /// service without waiting for another socket edge.
     fn control_writable(&self) -> bool {
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         if self.control_prefix == Some(0) {
             return false;
         }
@@ -781,7 +832,11 @@ impl Pipeline {
         if self.poisoned {
             return Err(PipelineError::Poisoned);
         }
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         if let Some(ring) = &self.ring {
             return Ok(IoInterest {
                 readable: true,
@@ -990,24 +1045,40 @@ impl Pipeline {
                 break;
             }
             let take = self.output_pending().min(*budget);
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             let take = take.min(self.control_prefix.unwrap_or(usize::MAX));
             if take == 0 {
                 break;
             }
             *calls -= 1;
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             let writer: &mut dyn Write = if let Some(ring) = &mut self.ring {
                 ring
             } else {
                 &mut self.stream
             };
-            #[cfg(not(feature = "experimental-shared-ring"))]
+            #[cfg(not(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            )))]
             let writer = &mut self.stream;
             match writer.write(&self.out_buf[self.out_start..self.out_start + take]) {
                 Ok(0) => return Err(self.poison(PipelineError::Io(io::ErrorKind::WriteZero))),
                 Ok(count) => {
-                    #[cfg(feature = "experimental-shared-ring")]
+                    #[cfg(all(
+                        target_os = "linux",
+                        target_pointer_width = "64",
+                        target_has_atomic = "64"
+                    ))]
                     if let Some(prefix) = &mut self.control_prefix {
                         *prefix -= count;
                     }
@@ -1058,13 +1129,21 @@ impl Pipeline {
             let mut chunk = [0u8; READ_CHUNK];
             let want = chunk.len().min(*budget);
             *calls -= 1;
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             let reader: &mut dyn Read = if let Some(ring) = &mut self.ring {
                 ring
             } else {
                 &mut self.stream
             };
-            #[cfg(not(feature = "experimental-shared-ring"))]
+            #[cfg(not(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            )))]
             let reader = &mut self.stream;
             match reader.read(&mut chunk[..want]) {
                 Ok(0) => return Err(self.poison(PipelineError::Io(io::ErrorKind::UnexpectedEof))),
@@ -1327,6 +1406,15 @@ impl Pipeline {
         if !self.poisoned {
             self.poisoned = true;
             let _ = self.stream.shutdown(std::net::Shutdown::Both);
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
+            {
+                self.upgrade = None;
+                self.ring = None;
+            }
         }
         error
     }
@@ -1344,7 +1432,11 @@ impl Pipeline {
 
 impl AsFd for Pipeline {
     fn as_fd(&self) -> BorrowedFd<'_> {
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         if let Some(ring) = &self.ring {
             return ring.poll_source(true, self.control_writable());
         }

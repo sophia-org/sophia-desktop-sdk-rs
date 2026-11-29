@@ -262,7 +262,11 @@ struct Handshake {
     ack: Fid,
     iounit: u32,
     epoch: u64,
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     panel: bool,
     descriptor: bool,
     native: bool,
@@ -312,7 +316,11 @@ impl Handshake {
             ack: Fid::NOFID,
             iounit: 0,
             epoch: 0,
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             panel: false,
             descriptor: false,
             native: false,
@@ -492,7 +500,11 @@ impl Handshake {
                 if self.bytes.contains(&b'\n') {
                     let (epoch, role) = crate::parse_files_api(&self.bytes)?;
                     self.epoch = epoch;
-                    #[cfg(feature = "experimental-shared-ring")]
+                    #[cfg(all(
+                        target_os = "linux",
+                        target_pointer_width = "64",
+                        target_has_atomic = "64"
+                    ))]
                     {
                         self.panel = role == "bar";
                     }
@@ -664,7 +676,11 @@ impl Handshake {
             capabilities: welcome.capabilities,
             revision: welcome.selected_revision,
             frame_max_bytes: super::frames::frame_max_bytes(&self.inbox),
-            #[cfg(feature = "experimental-shared-ring")]
+            #[cfg(all(
+                target_os = "linux",
+                target_pointer_width = "64",
+                target_has_atomic = "64"
+            ))]
             panel: self.panel,
             descriptor: self.descriptor,
             native_launcher: self.native,

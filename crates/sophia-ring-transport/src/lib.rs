@@ -30,6 +30,7 @@ const HEAD: usize = 128;
 const WAIT: usize = 256;
 const DATA: usize = 384;
 const SIZE: usize = DATA + SLOTS * STRIDE;
+pub const MAPPING_BYTES: usize = SIZE;
 const READABLE: u64 = 1;
 const WRITABLE: u64 = 2;
 

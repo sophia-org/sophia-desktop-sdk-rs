@@ -8,6 +8,7 @@ enum Peer {
     Active,
     Missing,
     WrongIdentity,
+    Budget,
     CloseBeforeBarrier,
     CloseAfterBarrier,
 }
@@ -45,6 +46,15 @@ fn check(mode: Peer) {
             s.write_all(&rlopen(t, QID_FILE, 0)).unwrap();
             let (kind, t, body) = request(s);
             assert_eq!((kind, &body[..4]), (116, fid));
+            if mode == Peer::Budget {
+                s.write_all(&rlerror(t, 11)).unwrap();
+                let (kind, t, body) = request(s);
+                assert_eq!((kind, body.as_slice()), (120, fid));
+                s.write_all(&reply(121, t, &[])).unwrap();
+                s.write_all(&rread(pending_read, b"ok")).unwrap();
+                hold(s);
+                return;
+            }
             s.write_all(&rread(t, b"P")).unwrap();
             let end = deadline();
             let peer = loop {
@@ -114,13 +124,13 @@ fn check(mode: Peer) {
                 if let Some((tag, r)) = client.take_reply() {
                     assert_eq!(tag, t);
                     assert_eq!(r, Reply::Read(b"ok".to_vec()));
-                    assert!(matches!(mode, Peer::Active | Peer::Missing));
+                    assert!(matches!(mode, Peer::Active | Peer::Missing | Peer::Budget));
                     assert_eq!(client.uses_control_ring(), mode == Peer::Active);
                     break;
                 }
             }
             Err(_) => {
-                assert!(!matches!(mode, Peer::Active | Peer::Missing));
+                assert!(!matches!(mode, Peer::Active | Peer::Missing | Peer::Budget));
                 assert!(!client.uses_control_ring());
                 break;
             }
@@ -135,6 +145,7 @@ fn check(mode: Peer) {
 fn discovery_and_barrier_preserve_the_waiting_tag() {
     check(Peer::Active);
     check(Peer::Missing);
+    check(Peer::Budget);
 }
 #[test]
 fn failed_handoffs_never_report_an_active_ring() {

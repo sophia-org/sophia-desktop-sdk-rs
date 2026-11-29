@@ -11,6 +11,7 @@ enum Step {
     Receive(Local),
     Barrier(Tag, Endpoint),
     Confirm(Tag),
+    Decline(Tag),
 }
 pub(super) struct Upgrade {
     side: OwnedFd,
@@ -30,15 +31,24 @@ impl Pipeline {
         if self.discovery_done {
             return Ok(());
         }
-        let side = side.try_clone_to_owned().map_err(io_err)?;
+        let deadline = now
+            .checked_add(Duration::from_secs(2))
+            .ok_or(PipelineError::Limit("deadline overflow"))?;
+        if self.outstanding() >= self.limits.max_outstanding as usize
+            || self.fids.len() >= self.limits.max_fids as usize
+        {
+            return Ok(());
+        }
+        let Ok(side) = side.try_clone_to_owned() else {
+            self.discovery_done = true;
+            return Ok(());
+        };
         let (tag, fid) = self.walk(root, &[b"control-ring-v1"])?;
         self.upgrade = Some(Upgrade {
             side,
             identity,
             fid,
-            deadline: now
-                .checked_add(Duration::from_secs(2))
-                .ok_or(PipelineError::Limit("deadline overflow"))?,
+            deadline,
             step: Step::Walk(tag),
         });
         self.discovery_done = true;
@@ -55,7 +65,7 @@ impl Pipeline {
         }
     }
     pub fn uses_control_ring(&self) -> bool {
-        self.ring.is_some() && self.upgrade.is_none()
+        !self.poisoned && self.ring.is_some() && self.upgrade.is_none()
     }
     fn own_reply(&mut self, tag: Tag) -> Option<Reply> {
         let i = self.completed.iter().position(|(t, _)| *t == tag)?;
@@ -98,12 +108,19 @@ impl Pipeline {
                 }
                 Step::Prepare(self.read(u.fid, 0, 1)?)
             }
-            Step::Prepare(t) => {
-                if !matches!(reply!(t),Reply::Read(v) if v==b"P") {
+            Step::Prepare(t) => match reply!(t) {
+                Reply::Error(Errno::EAGAIN) => Step::Decline(self.clunk(u.fid)?),
+                Reply::Read(v) if v == b"P" => match Local::create() {
+                    Ok((l, f)) => Step::Send(l, f),
+                    Err(_) => Step::Decline(self.clunk(u.fid)?),
+                },
+                _ => return Err(bad),
+            },
+            Step::Decline(t) => {
+                if !matches!(reply!(t), Reply::Clunk) {
                     return Err(bad);
                 }
-                let (l, f) = Local::create().map_err(io_err)?;
-                Step::Send(l, f)
+                return Ok(());
             }
             Step::Send(_, ref f) if b.write_calls > 0 && b.write_bytes >= 48 => {
                 b.write_calls -= 1;

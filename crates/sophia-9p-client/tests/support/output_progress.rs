@@ -3,13 +3,29 @@ use super::*;
 fn pipeline() -> Pipeline {
     let (stream, _peer) = UnixStream::pair().unwrap();
     Pipeline {
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         ring: None,
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         upgrade: None,
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         discovery_done: false,
-        #[cfg(feature = "experimental-shared-ring")]
+        #[cfg(all(
+            target_os = "linux",
+            target_pointer_width = "64",
+            target_has_atomic = "64"
+        ))]
         control_prefix: None,
         stream,
         limits: PipelineLimits::default(),

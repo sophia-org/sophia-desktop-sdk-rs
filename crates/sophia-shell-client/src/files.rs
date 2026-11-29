@@ -210,7 +210,11 @@ pub(crate) struct FileWire {
     revision: u16,
     frame_max_bytes: usize,
     /// Session's pre-admitted API role; bit 0 on a content bar is not enough.
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     panel: bool,
     descriptor: bool,
     native_launcher: bool,
@@ -745,7 +749,11 @@ impl FileWire {
     }
 }
 
-#[cfg(feature = "experimental-shared-ring")]
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_has_atomic = "64"
+))]
 impl FileWire {
     pub(crate) fn control_ready(
         &mut self,

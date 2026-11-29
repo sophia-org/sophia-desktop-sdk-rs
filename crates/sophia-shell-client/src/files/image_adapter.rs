@@ -1275,7 +1275,11 @@ impl ImageAdapter {
             .unwrap_or_default()
     }
 
-    #[cfg(feature = "experimental-shared-ring")]
+    #[cfg(all(
+        target_os = "linux",
+        target_pointer_width = "64",
+        target_has_atomic = "64"
+    ))]
     pub(crate) fn discover_control(
         &self,
         wire: &mut FileWire,
