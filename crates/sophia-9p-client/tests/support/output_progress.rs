@@ -3,6 +3,8 @@ use super::*;
 fn pipeline() -> Pipeline {
     let (stream, _peer) = UnixStream::pair().unwrap();
     Pipeline {
+        #[cfg(feature = "experimental-shared-ring")]
+        ring: None,
         stream,
         limits: PipelineLimits::default(),
         msize: PipelineLimits::default().msize,
