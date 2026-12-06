@@ -113,3 +113,41 @@ fn final_bytes_precede_failed_credit_notification() {
 fn final_bytes_precede_failed_unconditional_notification() {
     after_unrelated_wake(Notification::EveryBatch, true, false);
 }
+
+#[test]
+fn credit_failure_without_a_peer_hangup_is_reported() {
+    let (x, xf) = Local::create().unwrap();
+    let (y, yf) = Local::create().unwrap();
+    let (a, b) = UnixStream::pair().unwrap();
+    let mut tx = RingStream::new(
+        x.connect(&yf).unwrap(),
+        a.try_clone().unwrap(),
+        Notification::EveryBatch,
+    )
+    .unwrap();
+    let mut rx = RingStream::new(y.connect(&xf).unwrap(), b, Notification::EveryBatch).unwrap();
+    tx.write_all(b"x").unwrap();
+    a.shutdown(std::net::Shutdown::Read).unwrap();
+    assert_eq!(rx.read(&mut [0]).unwrap_err().kind(), ErrorKind::BrokenPipe);
+}
+
+#[test]
+fn peer_close_with_an_unread_hint_still_drains_its_last_slot() {
+    let (x, xf) = Local::create().unwrap();
+    let (y, yf) = Local::create().unwrap();
+    let (a, mut b) = UnixStream::pair().unwrap();
+    b.write_all(b"w").unwrap(); // The unread hint makes the peer close report ECONNRESET.
+    let mut tx = RingStream::new(x.connect(&yf).unwrap(), a, Notification::WaitingPeer).unwrap();
+    let mut rx = RingStream::new(y.connect(&xf).unwrap(), b, Notification::WaitingPeer).unwrap();
+    tx.write_all(b"x").unwrap();
+    tx.prepare_wait(false, true).unwrap();
+    drop(tx);
+    rx.consume_notification().unwrap();
+    let mut byte = [0];
+    rx.read_exact(&mut byte).unwrap();
+    assert_eq!(&byte, b"x");
+    assert_eq!(
+        rx.consume_notification().unwrap_err().kind(),
+        ErrorKind::UnexpectedEof
+    );
+}
