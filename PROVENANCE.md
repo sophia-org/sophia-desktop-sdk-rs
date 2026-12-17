@@ -1,5 +1,12 @@
 # Provenance
 
+## Manual journal wake, 2026-12-16
+
+The shell wait fix extends Rust `7de7dd0`. The t351 investigation in
+Sophia exposed the race during revision 13 frame settlement. A
+scripted file peer reproduces it without a ring. The pinned contracts,
+wire formats and acknowledgement rules are unchanged.
+
 ## Local observer transport trial, 2026-12-16
 
 The observer wait and setup changes extend Rust `8593eb5` and C

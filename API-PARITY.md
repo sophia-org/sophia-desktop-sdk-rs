@@ -1,5 +1,18 @@
 # C and Rust SDK API parity
 
+## Manual journal waits, 2026-12-16
+
+Rust `ShellConnection::wait_for_io` returns when its own dispatch
+retains a new head. Inspect `journal_event` before waiting again.
+An existing head can remain held while waiting for snapshot data.
+Only consumption permits the acknowledgement to advance.
+
+C `6083023` leaves the sleep to the caller. Check `sophia_ss_event`
+after driving the session and before sleeping. The Rust regression
+in `file_wire_journal.rs` covers the quiet socket and the second
+wait. C's `whole_request_and_retained_event` covers delivery and the
+acknowledgement boundary. The C driver has no internal sleep to fix.
+
 ## Local observer transport trial, 2026-12-16
 
 On an active observer ring, Rust's blocking wait services ready work
