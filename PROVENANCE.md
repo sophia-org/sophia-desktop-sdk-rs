@@ -1045,3 +1045,11 @@ The existing ordinary Offer path can establish retained images before an output
 stream opens. The paired explicit initial-upload APIs preserve its source and
 host-admission contracts and leave every negotiation default unchanged. See
 API-PARITY.md; no new record, capability, renderer path or wire value is added.
+
+## Panel lifetime under lock and standing demand, 2026-12-17
+
+`spec/sophia-shell-files.md` copies the shell contract from signed Sophia
+`a2d794087b210ef03afbabe3853a26ec44a2cfeb`. It describes a queued demand
+beside an outstanding permit, cancellation before renderer submission
+under lock and fresh input on a restored presentation. These Session rules
+use existing records and keep the original presentation identity.
