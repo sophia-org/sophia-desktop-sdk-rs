@@ -1,5 +1,24 @@
 # C and Rust SDK API parity
 
+## Automatic inspection transport, 2026-12-18
+
+After a provisioned inspection attach, call
+`Namespace::open_inspection_snapshot` or `sophia_ns_inspection_open`
+once on a worker. Both borrow the pinned directory, quiescent stream
+and its sole root fid for up to three seconds. They return a read-only
+snapshot fid on the same connection. No transport flag is needed.
+Use `uses_control_ring` or `sophia_9p_local_active` to see the result.
+Rust owns the queues in the pipeline. In C keep the zero-initialized
+local object at a stable address and follow `sophia_9p_local.h` while
+it owns a wire. End it before closing the stream.
+
+Two fid slots suffice for the socket. A third permits discovery.
+Missing discovery and clean refusal preserve the open fid. Retire
+the connection on a setup error without replay. The directory tests
+cover a narrow budget, absent discovery, refusal, denial and timeout.
+The provision peer exercises the same opener with Session on either
+transport. The lower-level interfaces remain available for event loops.
+
 ## Shell journal revocation
 
 An `ESTALE` reply on `events` or `ack` ends that connection. Rust exposes

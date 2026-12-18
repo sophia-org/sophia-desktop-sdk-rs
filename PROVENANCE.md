@@ -1,5 +1,15 @@
 # Provenance
 
+## Automatic inspection transport, 2026-12-18
+
+This coordinated export starts at Sophia `ebfaea6b7`, Rust `7138b61`
+and C `2df37c7`. The two SDKs carry the same December 18 selection
+rules in `spec/local-9p-transport-trial.md` and the same account of
+the retired broker and administration protocols in
+`spec/factotum-launch-authentication.md`. See `spec/SHA256SUMS` for
+the exact source bytes. The handshake, panel v1 and image authority
+are unchanged.
+
 ## Shell journal revocation, 2026-12-17
 
 Rust base `dc7c3b5` follows the existing stop rule in
