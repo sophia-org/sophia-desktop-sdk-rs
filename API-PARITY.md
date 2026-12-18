@@ -1,5 +1,14 @@
 # C and Rust SDK API parity
 
+## Shell journal revocation
+
+An `ESTALE` reply on `events` or `ack` ends that connection. Rust exposes
+`PeerClosed` as it does for revoked submit. C exposes `SOPHIA_SS_STALE`
+and retains the remote errno. Neither confirms the failed ACK or replays
+an uncertain submission. Object fetches retain their separate retry rules.
+The Rust journal tests also cover a final `Submitted` arriving in the same
+drain as the failed ACK and reject other journal errors as protocol failures.
+
 ## Already-ready request batching, 2026-11-06
 
 On Rust base `564be8c7a6c20b3100fd6345b2df7aa0b542737a`, each drive round
