@@ -447,6 +447,9 @@ fn tickets_cannot_change_or_return_after_withdrawal() {
                 if cut == "new" {
                     assert_eq!(next(c, t), Ok(Status::Display));
                     assert_eq!(c.display(t).unwrap().ticket, 72);
+                } else if cut == "withdrawn" {
+                    assert_eq!(next(c, t), Ok(Status::Idle));
+                    assert!(c.display(t).is_none());
                 } else {
                     assert_eq!(next(c, t), Err(Error::Protocol));
                     assert!(c.display(t).is_none());
@@ -473,8 +476,8 @@ fn display_lifetime_starts_at_read_and_never_restarts() {
                 assert_eq!(next(c, t), Ok(Status::Ready));
                 c.request(t).unwrap();
                 if late {
-                    assert_eq!(next(c, t + ms(100)), Err(Error::Deadline));
-                    assert!(c.display(t).is_none());
+                    assert_eq!(next(c, t + ms(100)), Ok(Status::Idle));
+                    assert!(c.display(t + ms(100)).is_none());
                     return;
                 }
                 assert_eq!(next(c, t + ms(30)), Ok(Status::Display));
@@ -483,7 +486,46 @@ fn display_lifetime_starts_at_read_and_never_restarts() {
                 assert_eq!(next(c, t + ms(90)), Ok(Status::Display));
                 assert!(c.display(t + ms(99)).is_some());
                 assert!(c.display(t + ms(100)).is_none());
-                assert_eq!(c.deadline(), t + ms(100));
+                assert_eq!(c.deadline(), t + BOUND);
+                assert!(c.display(t + ms(99)).is_none());
+                assert_eq!(c.request(t + ms(101)), Err(Error::Closed));
+            },
+        );
+    }
+}
+
+#[test]
+fn reading_the_display_advances_the_clock_and_cannot_reverse_expiry() {
+    for expire in [false, true] {
+        peer(
+            Role::Presenter,
+            0,
+            move |s| {
+                send(s, display(1, 100));
+                if expire {
+                    send(s, display(1, 9999));
+                    send(s, display(2, 500));
+                }
+            },
+            |c, t| {
+                assert_eq!(next(c, t), Ok(Status::Ready));
+                c.request(t).unwrap();
+                assert_eq!(next(c, t), Ok(Status::Display));
+                let later = t + Duration::from_millis(99);
+                assert!(c.display(later).is_some());
+                if expire {
+                    c.request(later).unwrap();
+                    let end = t + Duration::from_millis(100);
+                    assert!(c.display(end).is_none());
+                    assert_eq!(next(c, end), Ok(Status::Idle));
+                    assert!(c.display(end).is_none());
+                    c.request(end).unwrap();
+                    assert_eq!(next(c, end), Ok(Status::Display));
+                    assert_eq!(c.display(end).unwrap().ticket, 2);
+                } else {
+                    assert!(c.display(t).is_none());
+                    assert_eq!(c.poll(later), Err(Error::Closed));
+                }
             },
         );
     }

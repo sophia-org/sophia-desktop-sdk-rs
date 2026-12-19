@@ -160,9 +160,9 @@ impl Client {
     }
 
     /// Remove the old presentation if this returns None, including while a read waits.
-    pub fn display(&self, now: Instant) -> Option<&Display> {
-        let (display, end) = self.shown.as_ref()?;
-        (self.now <= now && now < *end).then_some(display)
+    pub fn display(&mut self, now: Instant) -> Option<&Display> {
+        self.check(now).ok()?;
+        self.shown.as_ref().map(|(display, _)| display)
     }
 
     pub fn deadline(&self) -> Instant {
@@ -224,7 +224,11 @@ impl Client {
                 let item = Display::decode(&bytes).map_err(|_| Error::Protocol)?;
                 self.install(item, start, now)?;
                 self.step = Step::Ready;
-                return Ok(Status::Display);
+                return Ok(if self.shown.is_some() {
+                    Status::Display
+                } else {
+                    Status::Idle
+                });
             }
             (_, Reply::Error(e)) => return Err(Error::Remote(e)),
             _ => return Err(Error::Protocol),
@@ -241,7 +245,10 @@ impl Client {
             .end
             .min(start.checked_add(duration).ok_or(Error::Deadline)?);
         if item.ticket == self.last_ticket {
-            let (old, limit) = self.shown.as_ref().ok_or(Error::Protocol)?;
+            let Some((old, limit)) = self.shown.as_ref() else {
+                // A reply buffered before withdrawal cannot restore the ticket.
+                return Ok(());
+            };
             if item.generation != old.generation
                 || item.source != old.source
                 || item.notice != old.notice
@@ -250,11 +257,8 @@ impl Client {
             }
             until = until.min(*limit);
         }
-        if now >= until {
-            return Err(Error::Deadline);
-        }
         self.last_ticket = item.ticket;
-        self.shown = Some((item, until));
+        self.shown = (now < until).then_some((item, until));
         Ok(())
     }
 }
