@@ -45,6 +45,7 @@ enum Step {
     Read,
     Held,
     Write,
+    Descriptor(u64),
     Closed,
 }
 
@@ -110,6 +111,13 @@ impl Handoff {
         self.deadline
     }
 
+    /// Monitor this socket for readability as well if the receipt came first.
+    pub fn waiting_descriptor(&self) -> Option<BorrowedFd<'_>> {
+        matches!(self.step, Step::Descriptor(_))
+            .then(|| self.side.as_ref().map(AsFd::as_fd))
+            .flatten()
+    }
+
     fn check(&mut self, now: Instant) -> Result<(), Error> {
         if matches!(self.step, Step::Closed) {
             return Err(Error::Closed);
@@ -158,6 +166,9 @@ impl Handoff {
         let size = file.map(channel::size).transpose()?.unwrap_or(0);
         let selection = offer.select(index, size).map_err(|_| Error::Invalid)?;
         self.step = Step::Closed;
+        if let Some(side) = &self.side {
+            channel::empty(side, false)?;
+        }
         if let Some(f) = file {
             let packet = selection.descriptor(size).map_err(|_| Error::Invalid)?;
             channel::send(self.side.take().ok_or(Error::Invalid)?, &packet, f)?;
@@ -176,6 +187,14 @@ impl Handoff {
 
     fn advance(&mut self) -> Result<Status, Error> {
         self.wire.poll()?;
+        if let Step::Descriptor(size) = self.step {
+            return self.receive(size);
+        }
+        if let Some(side) = &self.side
+            && self.selected.is_none_or(|s| s.index() == 0)
+        {
+            channel::empty(side, false)?;
+        }
         let Some((tag, reply)) = self.wire.take_reply() else {
             return Ok(match self.step {
                 Step::Idle => Status::Idle,
@@ -200,17 +219,7 @@ impl Handoff {
                     self.step = Step::Closed;
                     let (size, uri) = selected.decode_receipt(&b).map_err(|_| Error::Protocol)?;
                     return match self.operation {
-                        Operation::Open => {
-                            let packet = selected.descriptor(size).map_err(|_| Error::Protocol)?;
-                            let f = channel::receive(
-                                self.side.take().ok_or(Error::Protocol)?,
-                                &packet,
-                            )?;
-                            if channel::size(&f)? != size {
-                                return Err(Error::Protocol);
-                            }
-                            Ok(Status::Opened(f))
-                        }
+                        Operation::Open => self.receive(size),
                         Operation::Save => Ok(Status::Saved(size)),
                         _ => Ok(Status::Uri(
                             str::from_utf8(uri).map_err(|_| Error::Protocol)?.to_owned(),
@@ -234,6 +243,28 @@ impl Handoff {
         }
         self.step = Step::Idle;
         Ok(Status::Idle)
+    }
+
+    fn receive(&mut self, size: u64) -> Result<Status, Error> {
+        let side = self.side.as_ref().ok_or(Error::Protocol)?;
+        let packet = self
+            .selected
+            .ok_or(Error::Protocol)?
+            .descriptor(size)
+            .map_err(|_| Error::Protocol)?;
+        let file = match channel::receive(side, &packet) {
+            Err(Error::Channel(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                self.step = Step::Descriptor(size);
+                return Ok(Status::Waiting);
+            }
+            result => result?,
+        };
+        if channel::size(&file)? != size {
+            return Err(Error::Protocol);
+        }
+        channel::empty(side, true)?;
+        self.close();
+        Ok(Status::Opened(file))
     }
 
     pub fn io_interest(&self) -> Result<IoInterest, Error> {
@@ -284,10 +315,48 @@ mod channel {
     pub fn send(side: OwnedFd, packet: &[u8; 40], file: &File) -> Result<(), Error> {
         packet::send_file(side.as_fd(), packet, file).map_err(Error::Channel)
     }
-    pub fn receive(side: OwnedFd, packet: &[u8; 40]) -> Result<File, Error> {
+    pub fn receive(side: &OwnedFd, packet: &[u8; 40]) -> Result<File, Error> {
         packet::receive_file(side.as_fd(), packet).map_err(Error::Channel)
     }
+    pub fn empty(side: &OwnedFd, allow_eof: bool) -> Result<(), Error> {
+        use rustix::net::{RecvFlags, recv};
+        match recv(side, &mut [0u8; 1], RecvFlags::DONTWAIT | RecvFlags::PEEK) {
+            Err(rustix::io::Errno::AGAIN) => Ok(()),
+            Ok((0, _)) if allow_eof => Ok(()),
+            _ => Err(Error::Protocol),
+        }
+    }
+
+    /// Create an immutable file for a save, including an empty one.
+    pub fn seal(bytes: &[u8]) -> Result<File, Error> {
+        use rustix::fs::{MemfdFlags, fcntl_add_seals, memfd_create};
+        use std::io::Write;
+        if bytes.len() as u64 > MAX_FILE {
+            return Err(Error::Invalid);
+        }
+        let mut file = File::from(
+            memfd_create(
+                "portal-handoff",
+                MemfdFlags::CLOEXEC | MemfdFlags::ALLOW_SEALING,
+            )
+            .map_err(|e| Error::Channel(e.into()))?,
+        );
+        file.write_all(bytes).map_err(Error::Channel)?;
+        fcntl_add_seals(
+            &file,
+            SealFlags::WRITE | SealFlags::SHRINK | SealFlags::GROW | SealFlags::SEAL,
+        )
+        .map_err(|e| Error::Channel(e.into()))?;
+        Ok(file)
+    }
 }
+
+#[cfg(all(
+    target_os = "linux",
+    target_pointer_width = "64",
+    target_has_atomic = "64"
+))]
+pub use channel::seal;
 
 #[cfg(not(all(
     target_os = "linux",
@@ -309,7 +378,10 @@ mod channel {
     pub fn send(_: OwnedFd, _: &[u8; 40], _: &File) -> Result<(), Error> {
         Err(Error::Invalid)
     }
-    pub fn receive(_: OwnedFd, _: &[u8; 40]) -> Result<File, Error> {
+    pub fn empty(_: &OwnedFd, _: bool) -> Result<(), Error> {
+        Err(Error::Invalid)
+    }
+    pub fn receive(_: &OwnedFd, _: &[u8; 40]) -> Result<File, Error> {
         Err(Error::Invalid)
     }
 }

@@ -400,6 +400,66 @@ fn only_exact_uri_receipts_reach_the_selected_handler() {
 }
 
 #[test]
+fn only_one_descriptor_after_selection_even_when_the_receipt_arrives_first() {
+    use sophia_portal_client::handoff::seal;
+    use std::sync::mpsc::sync_channel;
+    assert!(seal(&vec![1; 65537]).is_err());
+    for case in ["early", "late", "twice", "deadline"] {
+        let (release, wait) = sync_channel(1);
+        let (sent, ready) = sync_channel(1);
+        let op = Operation::Open;
+        script(
+            op,
+            move |s, side| {
+                let stub = record(b"SHF1", op, 2, 0);
+                let send_one =
+                    || packet::send_file(side.as_fd(), &stub, &seal(b"").unwrap()).unwrap();
+                if case == "early" {
+                    wait.recv_timeout(LIMIT).unwrap();
+                    send_one();
+                    sent.send(()).unwrap();
+                    return;
+                }
+                answer(s, op, 2, 0, 40);
+                if case == "twice" {
+                    send_one();
+                    send_one();
+                }
+                send(s, &record(b"SHR1", op, 2, 0));
+                if case == "late" {
+                    wait.recv_timeout(LIMIT).unwrap();
+                    send_one();
+                }
+            },
+            |c| {
+                if case == "early" {
+                    release.send(()).unwrap();
+                    ready.recv_timeout(LIMIT).unwrap();
+                    assert!(c.poll(Instant::now()).is_err());
+                    return;
+                }
+                choose(c, 2, None);
+                assert!(matches!(progress(c), Ok(Status::Idle)));
+                if case == "twice" {
+                    assert!(next(c).is_err());
+                    return;
+                }
+                c.request(Instant::now()).unwrap();
+                while c.waiting_descriptor().is_none() {
+                    assert!(matches!(c.poll(Instant::now()), Ok(Status::Waiting)));
+                }
+                if case == "deadline" {
+                    assert!(matches!(c.poll(c.deadline()), Err(Error::Deadline)));
+                    return;
+                }
+                release.send(()).unwrap();
+                assert!(matches!(progress(c), Ok(Status::Opened(_))));
+            },
+        );
+    }
+}
+
+#[test]
 fn cancel_failure_and_expiry_never_resubmit() {
     let op = Operation::Save;
     script(

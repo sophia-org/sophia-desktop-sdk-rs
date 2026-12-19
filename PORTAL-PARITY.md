@@ -10,7 +10,8 @@ have advanced its shared offset. Drop the connection on any terminal
 error. A missing receipt cannot justify publishing a second time.
 
 The scripted Rust owner exercises both file bounds, non-first selection,
-wrong identities, unsealed and mismatched backing, the four URI schemes,
+wrong identities, unsealed and mismatched backing, early, late and
+duplicate descriptors, the four URI schemes,
 cancellation and expiry. The protected Session runs are a separate check.
 See the C SDK for `sophia_handoff` and its own coverage.
 
