@@ -21,11 +21,20 @@ pub struct Journal {
 }
 impl Journal {
     pub fn new(epoch: u64, now: u64, ack_timeout_ms: u32) -> Result<Self, Error> {
+        Self::new_for(Revision::V1, epoch, now, ack_timeout_ms)
+    }
+    /// Require the selected profile when decoding Negotiated.
+    pub fn new_for(
+        revision: Revision,
+        epoch: u64,
+        now: u64,
+        ack_timeout_ms: u32,
+    ) -> Result<Self, Error> {
         if epoch == 0 || !(1..=2000).contains(&ack_timeout_ms) {
             return Err(Error::Invalid);
         }
         Ok(Self {
-            revision: Revision::V1,
+            revision,
             epoch,
             now,
             timeout: u64::from(ack_timeout_ms),

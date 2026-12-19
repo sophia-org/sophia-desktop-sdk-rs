@@ -40,21 +40,22 @@ pub struct Upload {
 impl Upload {
     /// Takes caller storage without copying or allocating. The owner must have
     /// matched Begin's Submitted receipt and exact declared payload length.
+    /// Supply 1,048,576 only after negotiating the larger clipboard profile.
     pub fn new(mut bytes: Vec<u8>, maximum: u32, now: u64, deadline: u64) -> Result<Self, Error> {
-        Self::take(&mut bytes, Revision::V1, maximum, now, deadline)
+        Self::take(&mut bytes, maximum, now, deadline)
     }
     pub(crate) fn take(
         bytes: &mut Vec<u8>,
-        revision: Revision,
         maximum: u32,
         now: u64,
         deadline: u64,
     ) -> Result<Self, Error> {
-        let limit = match revision {
-            Revision::V1 => maximum,
-            Revision::ClipboardV2 => revision.maximum(),
+        let revision = if maximum == Revision::ClipboardV2.maximum() {
+            Revision::ClipboardV2
+        } else {
+            Revision::V1
         };
-        if maximum == 0 || maximum > 65536 || bytes.len() > limit as usize {
+        if maximum == 0 || maximum > revision.maximum() || bytes.len() > maximum as usize {
             return Err(Error::Invalid);
         }
         if deadline <= now {

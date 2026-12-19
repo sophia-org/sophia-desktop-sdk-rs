@@ -118,14 +118,16 @@ impl Session {
         {
             return Err(super::Error::Invalid.into());
         }
-        let mut journal = Journal::new(
+        let journal = Journal::new_for(
+            if (minimum, maximum) == (2, 2) {
+                Revision::ClipboardV2
+            } else {
+                Revision::V1
+            },
             opened.epoch,
             opened.now,
             opened.limits.ack_progress_timeout_ms,
         )?;
-        if (minimum, maximum) == (2, 2) {
-            journal.revision = Revision::ClipboardV2;
-        }
         let transaction = Transaction::new(
             opened.epoch,
             1,

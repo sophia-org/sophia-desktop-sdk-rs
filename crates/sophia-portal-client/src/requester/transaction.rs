@@ -65,7 +65,8 @@ impl Transaction {
             assembly_timeout_ms,
         )
     }
-    pub(super) fn new_for(
+    /// Use the revision negotiated on this connection.
+    pub fn new_for(
         revision: Revision,
         epoch: u64,
         id: u64,

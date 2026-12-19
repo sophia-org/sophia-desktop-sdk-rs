@@ -38,7 +38,8 @@ impl Submission {
     ) -> Result<Self, Error> {
         Self::new_for(Revision::V1, epoch, id, candidate, now, deadline)
     }
-    pub(super) fn new_for(
+    /// Use the revision negotiated on this connection.
+    pub fn new_for(
         revision: Revision,
         epoch: u64,
         id: u64,
