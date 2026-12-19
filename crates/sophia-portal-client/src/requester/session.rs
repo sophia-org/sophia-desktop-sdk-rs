@@ -6,7 +6,7 @@ use super::{
     transaction::{Operation, Transaction},
     transfer::{State as TransferState, Transfer},
 };
-use crate::protocol::requester::{Candidate, Event, EventRecord, TransferRequest};
+use crate::protocol::requester::{Candidate, Event, EventRecord, Revision, TransferRequest};
 use sophia_9p_client::pipeline::{IoBudget, IoInterest, PipelineError, Reply};
 use sophia_9p_records::{Fid, QidKind, Tag};
 use std::os::fd::{AsFd, BorrowedFd};
@@ -118,11 +118,14 @@ impl Session {
         {
             return Err(super::Error::Invalid.into());
         }
-        let journal = Journal::new(
+        let mut journal = Journal::new(
             opened.epoch,
             opened.now,
             opened.limits.ack_progress_timeout_ms,
         )?;
+        if (minimum, maximum) == (2, 2) {
+            journal.revision = Revision::ClipboardV2;
+        }
         let transaction = Transaction::new(
             opened.epoch,
             1,
@@ -206,7 +209,8 @@ impl Session {
             .last_submission
             .checked_add(1)
             .ok_or(super::Error::Overflow)?;
-        let transaction = Transaction::new(
+        let transaction = Transaction::new_for(
+            self.journal.revision,
             self.epoch,
             submission,
             Candidate::Request(request),
@@ -465,6 +469,14 @@ impl Session {
                     return Err(super::Error::Protocol.into());
                 }
                 if event.event == Event::Negotiated {
+                    if self.journal.revision == Revision::ClipboardV2
+                        && self
+                            .opened
+                            .as_ref()
+                            .is_none_or(|o| o.limits.max_payload_bytes != Revision::V1.maximum())
+                    {
+                        return Err(super::Error::Protocol.into());
+                    }
                     self.negotiated = Some(event.sequence);
                 } else {
                     // Local observation cannot recover the owner's publication
