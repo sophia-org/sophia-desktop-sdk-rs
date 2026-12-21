@@ -43,4 +43,4 @@ These limits remain part of the public contract, not hidden fallback behavior.
 Qualification is for Linux x86_64. Physical desktop acceptance, other platforms,
 engine optimization and the remaining transport cost gates are separate.
 Zero-allocation query tests do not prove a faster session or zero allocations
-throughout the SDK. See the role maps, Rust `PLATFORMS.md` and C `COVERAGE.md` for narrower limits.
+throughout the SDK. See the role maps, the Rust SDK's [platform notes](https://github.com/sophia-org/sophia-desktop-sdk-rs/blob/master/docs/platforms.md) and the C SDK's [coverage record](https://github.com/sophia-org/sophia-desktop-sdk-c/blob/master/docs/coverage.md) for narrower limits.

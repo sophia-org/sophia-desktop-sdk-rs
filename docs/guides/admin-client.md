@@ -4,7 +4,7 @@ The C and Rust clients use standard 9P2000.L on a caller-selected,
 already-connected HostDomain socket. The export decides admission. Neither SDK
 discovers an ambient endpoint, impersonates a launch role, probes legacy IPC,
 reconnects or replays commands automatically. Both peers have passed the five production admission, settlement and recovery
-gates listed in [the parity map](ADMIN-PARITY.md). Release qualification remains
+gates listed in [the parity map](../parity/admin.md). Release qualification remains
 separate.
 
 ## Startup and event loop
@@ -83,4 +83,4 @@ unsupported version tests cover budgets and startup expiry. These checks do not
 establish physical desktop effects. The production gates additionally cover
 owner tickets, revocation, service loss, explicit recovery and foreign-namespace
 denial. The SDK-wide C binding smoke and final publication have separate scope;
-see [the parity map](ADMIN-PARITY.md).
+see [the parity map](../parity/admin.md).

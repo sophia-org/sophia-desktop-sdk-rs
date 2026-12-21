@@ -7,7 +7,7 @@ idle revocation and revocation with an acknowledged upload prefix and queued,
 unissued tail. Mid-payload interruption is a separate raw-peer control.
 Protected SDK reauthentication and fresh authorized process replacement now
 have paired evidence. Release-wide qualification remains under audit; see
-LOCK-PARITY.md. Replacement does not replay the old provider's unfinished work.
+[lock parity](../parity/lock.md). Replacement does not replay the old provider's unfinished work.
 
 Rust starts with Connecting::direct for a supplied-admission socket, or
 Connecting::attached for the launch client's exact admitted root. C uses
@@ -72,4 +72,4 @@ connection and fresh state; there is no hidden reconnect or IPC fallback.
 Fixed journal/object storage, borrowed write slices and owned-buffer reuse avoid
 specific local copies. The transport may still copy payloads, and body/object
 codecs may allocate. These are implementation properties, not measured CPU gains.
-See [lock parity](LOCK-PARITY.md) for exact coverage and remaining gates.
+See [lock parity](../parity/lock.md) for exact coverage and remaining gates.

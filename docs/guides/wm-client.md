@@ -1,6 +1,6 @@
 # WM client ownership and errors
 
-This guide covers the developing API-1 clients. See [WM parity](WM-PARITY.md)
+This guide covers the developing API-1 clients. See [WM parity](../parity/wm.md)
 for operation mappings and the remaining qualification gates.
 
 ## Connection ownership

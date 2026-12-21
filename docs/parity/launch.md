@@ -60,7 +60,7 @@ or physical desktop acceptance.
 
 ## Independent grants, December 16
 
-The Linux worker calls in the [local provisioning contract](spec/sophia-provision.md)
+The Linux worker calls in the [local provisioning contract](../../spec/sophia-provision.md)
 take one request and a pinned issuer directory. Rust exposes
 `Namespace::provision` and `provision_borrowed`. C exposes
 `sophia_ns_provision` and `sophia_ns_provision_borrowed`. Both use a five-second

@@ -2,7 +2,7 @@
 
 ## Bounded notifications, 2026-12-19
 
-Sophia `6625ad734` defines the [two views](spec/portal-notification-files.md).
+Sophia `6625ad734` defines the [two views](../../spec/portal-notification-files.md).
 Rust checks the exact strings, byte bounds, control characters, identity
 and generation on replacement and the action index on settlement.
 The scripted owner covers idle reads, stale results, clock reversal,
@@ -20,7 +20,7 @@ The fixture supplied the approvals. Installed acceptance remains open.
 
 ## One file or URI, 2026-12-19
 
-Sophia `d209bb0d4` defines the [handoff](spec/portal-handoff-files.md).
+Sophia `d209bb0d4` defines the [handoff](../../spec/portal-handoff-files.md).
 A dedicated client selects one entry from the whole bounded offer.
 Rust returns a sealed file, the saved size or the handler's URI once.
 Read the file with positional reads starting at zero. The sender may
@@ -40,7 +40,7 @@ one unanswered. No installed provider or physical input was involved.
 
 ## Provider decisions, 2026-12-19
 
-Sophia `917c3ee6c` defines the [policy file](spec/portal-policy-files.md).
+Sophia `917c3ee6c` defines the [policy file](../../spec/portal-policy-files.md).
 Rust's `policy::Provider` and the C `sophia_policy` client each run
 against an independent scripted owner. Tests cover the idle answer,
 both decisions, reserved fields and lengths, stale callbacks, grant

@@ -35,7 +35,7 @@ In this table, C names have the `sophia_os_` prefix; Rust methods belong to
 Output requires msize 4096–65536, eight request slots and sixteen fids. Rust
 also requires input capacity for two negotiated frames plus scalar replies.
 Both clients exclusively control their role wire. Codec success proves neither
-custody nor topology application. See [ownership and recovery](OUTPUT-CLIENT.md).
+custody nor topology application. See [ownership and recovery](../guides/output-client.md).
 
 ## Earlier implementation evidence
 
@@ -97,7 +97,7 @@ Independent C and Rust socket tests now cover short ACK, ACK EINVAL/ESTALE,
 and disconnect before/after proposal custody through both startup paths.
 Terminal state and confirmed/uncertain custody survive explicit close. Rust’s
 37 output-client tests and strict Clippy, and C’s full suite, pass.
-[Output ownership and recovery](OUTPUT-CLIENT.md) documents caller obligations.
+[Output ownership and recovery](../guides/output-client.md) documents caller obligations.
 Protected grant revocation and paired production exports remain unqualified.
 
 The independent Rust `output_conformance_peer` and existing C peer now pass

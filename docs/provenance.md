@@ -88,7 +88,7 @@ Sophia commit `6d96cdd53937945134850713a530457d9ab48ff4` supplies
 `spec/local-9p-transport-trial.md`, `spec/sophia-local-transport-v1.kdl`
 and `spec/transport-v1.txt`. SHA256SUMS covers all three. The trial
 reuses the existing queue layout and conditional wake. Panel v1 keeps
-its own 48-byte records. See API-PARITY.md for the two SDK entry points.
+its own 48-byte records. See [API parity](parity/api.md) for the two SDK entry points.
 
 The follow-up pressure and failed-switch fixtures extend the independent
 peers from Rust `b7acae3` and C `c4293ec`. The role contract, mapping
@@ -117,7 +117,7 @@ complete or truncated final reply with hangup.
 
 Internal scheduling change on signed `564be8c7`: apply one buffered journal
 event before retiring outputs and queuing ready ACK/submission requests. The
-Sophia contract copies and wire vocabulary are unchanged. API-PARITY.md records
+Sophia contract copies and wire vocabulary are unchanged. [API parity](parity/api.md) records
 the C ordering counterpart, tests and device-free proof; native qualification
 is separate. No production feature or default is enabled by this checkpoint.
 
@@ -125,7 +125,7 @@ is separate. No production feature or default is enabled by this checkpoint.
 
 The optional `frame-submit` contract is copied verbatim from signed Sophia
 `205304b41f9a817c54979e4bb8b83f695adc3ff1`. `spec/SHA256SUMS` pins its bytes. Record layouts,
-capabilities and negotiation defaults are unchanged. See API-PARITY.md for the
+capabilities and negotiation defaults are unchanged. See [API parity](parity/api.md) for the
 paired custody/error contract, caller storage rebuild requirement and preserved
 small-msize behavior. Source and device-free wire evidence is recorded in
 sophia-sft-combined-submit-01; this is not a native CPU improvement claim.
@@ -157,7 +157,7 @@ Host evidence: `~/.local/state/sophia-sft-terminal-only-implementation-01`.
 
 Adds the explicit same-binding legacy image bridge after stream and source
 drain. The ordinary r13 entry-point guards, wire grammar and resource custody
-remain unchanged. See API-PARITY.md for paired bases, ownership and evidence.
+remain unchanged. See [API parity](parity/api.md) for paired bases, ownership and evidence.
 No host pins or producer/default negotiation are changed by this SDK checkpoint.
 
 ## SFT owning stream credit, 2026-11-04
@@ -166,7 +166,7 @@ Paired bases: Rust `a5481d1df3bee9851e181ec84dfb04ab340b4d32`,
 C `14e751d3b541056d080b8363a1dec66ebb2a64c8`. Fixed-size one-credit stream
 owners now join local queue acceptance with exact lifecycle correlation.
 The allocated wire grammar and low-level transport remain unchanged.
-See [stream parity](API-PARITY.md#sft-owning-stream-credit-2026-11-04) for
+See [stream parity](parity/api.md#sft-owning-stream-credit-2026-11-04) for
 close/expiry races, custody limits and the pending source/producer joins.
 Evidence and exact publication identities are recorded in
 `~/.local/state/sophia-frame-client-stream-01` and its publication receipt.
@@ -180,7 +180,7 @@ and goldens are unchanged. Typed whole requests and events now use the
 existing owning connection's bounded transaction and journal paths under
 explicit r13/bit-18 negotiation. Defaults remain unchanged.
 
-See [API parity](API-PARITY.md#sft-typed-client-transport-2026-11-04) for
+See [API parity](parity/api.md#sft-typed-client-transport-2026-11-04) for
 ownership, compatibility and the still-open stream/source/producer gates.
 `~/.local/state/sophia-frame-client-transport-01` records checks and source
 trees; its separate publication receipt records exact signed commits before
@@ -195,7 +195,7 @@ hardened path. Existing APIs are unchanged in signature; the Rust `pwrite`
 builder remains. Source bases: Rust `fbde253ef297e282357080600a560f1824cd6b50`,
 C `14c8fce5d0d75d21b43ee6eb7a01232c0abd1399`. Published revisions are recorded
 by Sophia's import manifest and evidence.
-[API-PARITY.md](API-PARITY.md#mapped-isb-builder-2026-10-18) records the
+[API parity](parity/api.md#mapped-isb-builder-2026-10-18) records the
 contract, ownership differences, tests and evidence limits.
 
 ## Byte-upload API retirement, 2026-10-18
@@ -218,7 +218,7 @@ Older upload-window evidence below describes the retired implementation.
 The paired native-launcher adoption APIs consume a verified settled offer only
 after role, grant, bounds, duplicate and registry-capacity checks. They preserve
 retirement across matching late Accepted observations and fail closed on
-contradictory status. See API-PARITY.md for the exact custody contract and the
+contradictory status. See [API parity](parity/api.md) for the exact custody contract and the
 different C/Rust event-consumption controls.
 
 Final device-hidden validation passes: Rust workspace all-target tests and
@@ -242,7 +242,7 @@ This implements the accepted ISB amendment in signed Sophia
 unchanged. C and Rust remove producer byte fallback together and permit shell
 image setup after negotiated Limits. Dock and launcher keep their role grants
 at r9; existing cancellation and retained backing custody are unchanged.
-API-PARITY.md distinguishes the independent scripted controls from production
+[API parity](parity/api.md) distinguishes the independent scripted controls from production
 client migration and native acceptance, which remain separate work.
 
 Device-hidden controls: the full workspace passed 919 tests; after adding the
@@ -322,7 +322,7 @@ Rust now counts validated application candidates through the same field writers
 used for encoding. Whole-candidate validation borrows rows, descriptor uniqueness
 uses bounded stack storage, and padded strings no longer need a temporary vector.
 C already supplies allocation-free sizing; its independent literal and boundary
-tests now assert the returned sizes directly. SHELL-SIZING.md maps the APIs and
+tests now assert the returned sizes directly. [shell record sizing](guides/shell-sizing.md) maps the APIs and
 header differences. The Rust protocol and shell suites, strict protocol Clippy,
 C check suite and standalone allocation probe pass. Both independent startup
 peers pass Sophia's real metadata/content export. The probe establishes zero
@@ -343,7 +343,7 @@ Fresh authorized replacement and SDK reauthentication still need audit.
 
 Rust adds an owned nonblocking startup driver; C's existing borrowed session
 already provides the counterpart. Both publish the operation map in
-SHELL-STARTUP.md and independent executable peers. Each peer passes Sophia's
+[shell startup](guides/shell-startup.md) and independent executable peers. Each peer passes Sophia's
 real-export fixture with one-byte dispatch budgets, with and without content
 limits. Admission is supplied by the fixture; no protected launch or physical
 presentation is claimed. The Rust shell suite, strict all-target shell Clippy
@@ -357,12 +357,12 @@ The broker codecs follow the pinned Sophia `519f07fd1` contract; no legacy IPC
 framing or runtime owner is imported. C remains independently usable without
 Rust. The complete Rust workspace and C check suites pass, as does the Nim
 requester binding smoke test. Detailed paired scenarios and exact export-peer
-hashes are in API-PARITY.md and PORTAL-PARITY.md.
+hashes are in [API parity](parity/api.md) and [portal parity](parity/portal.md).
 
 The broker's shared-core export fixtures cover negotiation, retirement and
 atomic two-row disclosure responses. Both peers also pass the protected variant
 using actual ProcessSupervisor evidence and Bubblewrap 0.13.0; current executable
-hashes are in API-PARITY.md. Production reducer integration and the live migration
+hashes are in [API parity](parity/api.md). Production reducer integration and the live migration
 remain open in Sophia t314.
 These additions do not establish full t333 parity or change installed SDK pins.
 Earlier checkpoints below describe their source state at the time.
@@ -606,7 +606,7 @@ Workspace tests cover deterministic caller-time retries through the cap, invalid
 time, one-byte progress to Submitted custody, partial reads/writes and shared
 budget exhaustion. C has a matching partial-request budget control alongside
 its existing monotonic-clock and retry tests. Clock representation limits and
-driver-mixing rules are explicit in `API-PARITY.md`. This candidate still needs
+driver-mixing rules are explicit in [API parity](parity/api.md). This candidate still needs
 Sophia source-pin adoption and production-export qualification; no native
 performance benefit or installed-desktop acceptance is claimed.
 
@@ -622,7 +622,7 @@ sleep. Terminal connections report an error instead of live interests.
 Workspace tests and all-target Clippy pass, including new independent scripted
 checks for idle interests, queued requests, buffered replies/events and closure.
 The C SDK at `65ea947` passes `make check`, including its existing poll and retry
-controls. `API-PARITY.md` maps the APIs and names remaining clock, budget and
+controls. [API parity](parity/api.md) maps the APIs and names remaining clock, budget and
 role gaps. No wire contract or specification snapshot changed. Sophia production
 pin adoption and its export gates remain separate; this is not an installed
 desktop or performance qualification.
@@ -1079,7 +1079,7 @@ from signed Sophia `feaf3cbc7`. No new server feature, wire field or capability
 is inferred. Scripted tests cover four outstanding canonical units, rolling
 refill across eight units, reversed replies, short/EAGAIN recovery, iounit,
 End ordering and fences. Known successful bytes survive terminal failure.
-The independent C candidate is described in API-PARITY.md. Old/current export
+The independent C candidate is described in [API parity](parity/api.md). Old/current export
 compatibility, signed snapshot adoption, fairness diagnostics and native cost
 qualification remain separate gates; no B3 performance result is claimed.
 
@@ -1093,7 +1093,7 @@ The image-channel contract comes from signed Sophia `b47a6a094b3cc5a4da0c1a720d3
 Extends codec snapshot `57286856687a5e9d032896f2ae81ce75b50abec5` with explicit
 producer-completed LINEAR XRGB8888 DMA source custody and shell adapter APIs.
 The optional r10 contract comes from Sophia `b47a6a094b3cc5a4da0c1a720d32040dbe05dd8d`.
-See API-PARITY.md for descriptor ownership, paired C work and unclosed native
+See [API parity](parity/api.md) for descriptor ownership, paired C work and unclosed native
 evidence gates. Current owned-ring CPU uploads and the lock ISB plane remain.
 
 ## Sophia Frame Transactions wire contract, 2026-11-04
@@ -1117,13 +1117,13 @@ limit value, owning-client behavior or negotiation default changes in this sync.
 
 The owning image path now joins the pinned SFT FrameCommit with the existing
 D4 two-slot source protocol. No schema, authority or negotiation default changes.
-See API-PARITY.md for paired ownership, refusal and unknown-custody rules. Host
+See [API parity](parity/api.md) for paired ownership, refusal and unknown-custody rules. Host
 pin import, concrete producers, model traces and native qualification remain open.
 
 ## SFT worker-fill integration, 2026-11-04
 
 The existing worker-fill lineage is joined with SFT source admission without a
-new wire revision or dependency. API-PARITY.md records the C caller-ownership
+new wire revision or dependency. [API parity](parity/api.md) records the C caller-ownership
 counterpart and remaining real-producer/host gates. Final paired revisions and
 tests are recorded in sophia-frame-worker-fill-01 and its publication receipt.
 
@@ -1132,7 +1132,7 @@ tests are recorded in sophia-frame-worker-fill-01 and its publication receipt.
 The existing ordinary Offer path can establish retained images before an output
 stream opens. The paired explicit initial-upload APIs preserve its source and
 host-admission contracts and leave every negotiation default unchanged. See
-API-PARITY.md; no new record, capability, renderer path or wire value is added.
+[API parity](parity/api.md); no new record, capability, renderer path or wire value is added.
 
 ## Independent observer grants, December 16
 

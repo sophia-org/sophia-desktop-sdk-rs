@@ -6,7 +6,7 @@ Both SDKs use a provisioned sender or presenter grant on a dedicated
 connection. The Rust client owns the pipeline. The sender supplies the
 grant, number and generation on every write. A presenter gets one
 untrusted notice and the namespace the owner assigned. A repeated
-ticket can only shorten the display lifetime. The [portal checks](PORTAL-PARITY.md)
+ticket can only shorten the display lifetime. The [portal checks](portal.md)
 distinguish independent record tests from joined Session evidence.
 
 ## File and URI trial, 2026-12-19
@@ -17,7 +17,7 @@ the attached pipeline and optional side socket. C borrows the attached
 client and takes the side socket. Callers set one monotonic deadline of
 at most ten seconds. Rust sends one nonblocking packet at selection.
 The C dispatcher can service the packet separately. Both close on
-an uncertain selection. See [the portal checks](PORTAL-PARITY.md).
+an uncertain selection. See [the portal checks](portal.md).
 
 ## Portal policy trial, 2026-12-19
 
@@ -27,7 +27,7 @@ reply leaves the next poll to the caller. The local deadline starts
 at the request. C uses monotonic milliseconds and Rust uses `Instant`.
 Both reject a stale display callback without consuming the question.
 Both stop on a malformed or foreign record, expiry, a short
-acknowledgement or a lost reply. See [the portal checks](PORTAL-PARITY.md).
+acknowledgement or a lost reply. See [the portal checks](portal.md).
 
 ## Native text trial, 2026-12-19
 
@@ -62,14 +62,14 @@ ownership. This profile adds no new records or focus authority.
 
 ## Clipboard revision 2, 2026-12-18
 
-See [portal parity](PORTAL-PARITY.md#negotiated-clipboard-2026-12-18)
+See [portal parity](portal.md#negotiated-clipboard-2026-12-18)
 for requester negotiation, one-shot recipients and caller lifetimes.
 
 ## Automatic portal recipient transport, 2026-12-18
 
 Use Rust `Namespace::open_portal_api` or C `sophia_ns_portal_open`
 for the read-only `api` file on a freshly authenticated portal-client
-root. See [recipient coverage](PORTAL-PARITY.md#recipient-transport).
+root. See [recipient coverage](portal.md#recipient-transport).
 
 ## Automatic inspection transport, 2026-12-18
 
@@ -759,7 +759,7 @@ Independent scripted tests cover repeated reuse, refusal replacement and lookup
 errors. Both independent startup peers pass the real export. Snapshot adoption and
 native performance qualification remain pending; request reductions are not measured allocation savings.
 
-The [2026-10-17 release audit](RELEASE-QUALIFICATION.md) records verified
+The [2026-10-17 release audit](../release-qualification.md) records verified
 C/Rust capability parity, exact tested revisions and remaining limits.
 
 ## Announced snapshot scheduling, 2026-10-17
@@ -790,7 +790,7 @@ the hold. Both independent peers pass the real metadata/content export while
 fetching Tabs before the earlier Descriptors publication.
 
 Prefetch before publication has scripted coverage only.
-[Shell sizing](SHELL-SIZING.md) maps allocation-free candidate queries and their tests.
+[Shell sizing](../guides/shell-sizing.md) maps allocation-free candidate queries and their tests.
 
 ## Retained journal delivery, 2026-10-17
 
@@ -860,18 +860,18 @@ export in metadata/content modes: fetch a descriptor snapshot, defer its ACK,
 explicitly queue it, then wait for confirmation. Admission is supplied; no
 protected launch, presentation or performance claim follows from this check.
 Manual object scheduling and retained-head delivery are covered above;
-[allocation-free sizing](SHELL-SIZING.md) has separate codec and allocation checks.
+[allocation-free sizing](../guides/shell-sizing.md) has separate codec and allocation checks.
 
-[Shell startup](SHELL-STARTUP.md) maps caller-driven connection, timers,
+[Shell startup](../guides/shell-startup.md) maps caller-driven connection, timers,
 bounded progress and handoff in both SDKs, with independent export evidence.
 
-The [transport and namespace map](TRANSPORT-PARITY.md) covers generic wire
+The [transport and namespace map](transport.md) covers generic wire
 operations, directory/attribute access, discovery and their ownership rules.
 
-The [launch operation map](LAUNCH-PARITY.md) covers caller-driven negotiation,
+The [launch operation map](launch.md) covers caller-driven negotiation,
 timers, bounded I/O, relay reuse and the remaining ownership differences.
 
-The [broker operation map](BROKER-PARITY.md) records the current broker API,
+The [broker operation map](broker.md) records the current broker API,
 paired coverage, ownership and release limits. Checkpoints below retain their
 original source dates; an older missing-implementation statement is not a
 current inventory.
@@ -1480,10 +1480,10 @@ pending under t333.
 
 | C operation | Rust counterpart | Ownership or control difference |
 | --- | --- | --- |
-| `sophia_ss_open_fd[_staging]`, `open_attached[_staging]` | `Connecting::direct/attached`; blocking `connect_files/from_attached` | C borrows fd/storage; Rust owns the pipeline. Both support caller-driven startup; see [startup controls](SHELL-STARTUP.md). |
+| `sophia_ss_open_fd[_staging]`, `open_attached[_staging]` | `Connecting::direct/attached`; blocking `connect_files/from_attached` | C borrows fd/storage; Rust owns the pipeline. Both support caller-driven startup; see [startup controls](../guides/shell-startup.md). |
 | `state`, `limits`, `refusal` | construction result/`welcome`, Limits observation, typed errors | Rust returns admission refusal during connection rather than retaining a half-initialized session for querying. |
 | `poll_events`, `dispatch` | `AsFd`, `io_interest`, `dispatch` | Whole-call budgets and monotonic-time rules above. |
-| `record_bytes`, `submit` | `shell_file_*_bytes`, `enqueue_shell_batch` | Both size application candidates without allocating or reserving capacity; Rust validates a supplied header. See [sizing](SHELL-SIZING.md). |
+| `record_bytes`, `submit` | `shell_file_*_bytes`, `enqueue_shell_batch` | Both size application candidates without allocating or reserving capacity; Rust validates a supplied header. See [sizing](../guides/shell-sizing.md). |
 | `reserve`, `commit`, `cancel` | capacity tokens and `commit_reserved_shell_batch` | Same all-or-none admission; Rust prepared handles additionally borrow exclusively and cancel on Drop. |
 | `outcome` | `custody_result` | Retained unknown versus evicted/unissued distinctions above. |
 | `event`, `consume` | `journal_event/consume_journal_event`, `set_automatic_event_delivery`; typed `take_*`; native `next_event/done` | Rust can retain a borrowed typed journal head until explicit consumption, or automatically deliver owned observations. Retained heads remain readable after local close. |
@@ -1613,13 +1613,13 @@ invalid offers. The workspace suite, added tests and strict Clippy pass.
 These close the startup gaps above. Complete WM operation/error coverage and
 paired production-export qualification still gate release and pin adoption.
 
-The [WM operation matrix](WM-PARITY.md) now maps every C session entrypoint,
+The [WM operation matrix](wm.md) now maps every C session entrypoint,
 ownership differences and remaining qualification. Rust adds the passive
 obligations view and fixes Connecting's missing negotiation retry wake.
 The socket regression advances to the advertised EAGAIN wake, not the much
 later bootstrap deadline; terminal flags and snapshot readiness are checked.
 Subsequent changes add startup introspection, paired fault checks, supplied
-production exchange and protected admission/revocation; WM-PARITY.md records
+production exchange and protected admission/revocation; [WM parity](wm.md) records
 their exact scope. Release and pin adoption remain open.
 
 ## Output protocol foundation
@@ -1639,7 +1639,7 @@ service and terminal/recovery behavior. Output qualification remains open.
 Candidate syntax must preserve semantically invalid values for the server's
 topology owner to refuse; client parsing cannot assume authority.
 
-The [output operation map](OUTPUT-PARITY.md) now tracks provisional Rust
+The [output operation map](output.md) now tracks provisional Rust
 fixed-file startup and the remaining session operations. Startup shares one
 deadline, validates API/Limits through EOF, opens the role files and preserves
 an authenticated root without reattaching. Seven socket tests and strict
@@ -1658,7 +1658,7 @@ proposal retries, immutable bytes, out-of-order domains and ACK/clunk barriers.
 The 35 Rust output tests and C suite pass; terminal and production gates remain.
 
 Output map 7 adds paired terminal socket checks and the shared
-[ownership/recovery guide](OUTPUT-CLIENT.md). These are supplied-admission
+[ownership/recovery guide](../guides/output-client.md). These are supplied-admission
 checks, not protected grant revocation or production-export qualification.
 
 Output map 8 records both independent SDK peers passing the same production
@@ -1669,7 +1669,7 @@ Output map 9 records independent C/Rust protected launch, admitted-root handoff
 and idle revocation, retaining negotiation custody. In-flight proposal revocation
 and release-wide qualification are not established by this result.
 
-[Experimental lock parity](LOCK-PARITY.md) map 6 records the integrated Rust
+[Experimental lock parity](lock.md) map 6 records the integrated Rust
 Session and nonblocking Connecting facade, including explicit retry, retained
 journal/object state, custody, 1–8 upload writes and draining cancellation.
 Thirty-seven Rust tests and C's independent lock suite pass. Scripted socket
@@ -1682,7 +1682,7 @@ protected idle-revocation gates. The new C obligations query matches Rust's
 passive progress inspection without exposing private state. SDK reauthentication,
 in-flight upload revocation and the release-wide negative-case audit remain open.
 Lock map 8 adds paired protected revocation of an unfinished upload with a
-settled prefix and queued tail. [Administration](ADMIN-PARITY.md) now pins the
+settled prefix and queued tail. [Administration](admin.md) now pins the
 accepted file contract and names the missing operations in both SDKs. Broker
 files remain design-only under Sophia t314; portal requester and recipient
 interfaces need separate typed coverage and must not share authority.
@@ -2014,7 +2014,7 @@ unmaps the memory through `sophia_ip_ring_close`.
 C counterpart: signed `9adb3c5b83a52baf2a8728cb10fcf821d1d6729b` (tree
 `cd509040abad184ee9afdf1a7d1ee01a77accfa8`, parent `3ccc7d0`). It adds no C
 public API, ABI or production behavior. `sophia_shell_image.h` and
-`OWNED-RING-WORKER.md` document caller-owned custody, and
+[the worker rendering guide](../guides/owned-ring-worker.md) document caller-owned custody, and
 `src/tests/owned_ring_worker.h` adds real-pthread scenarios to
 `shell_image_test`. The exact tested tree passed `make check` (74 test
 binaries), including five worker scenarios:
@@ -2075,7 +2075,7 @@ The new paired tests drive the real 9P/image-channel fixtures while a worker is
 parked mid-fill, then join it, refuse admission under queue pressure, retry the
 same bytes and require exact source release. Rust also checks foreign and wrong-
 length loans, pre-admission refusal and contradictory Prepared evidence. The C
-worker obeys OWNED-RING-WORKER.md: it calls no SDK function and joins before close.
+worker obeys [the worker rendering guide](../guides/owned-ring-worker.md): it calls no SDK function and joins before close.
 Rust enforces unique loan ownership; C caller discipline remains a documented
 requirement, not an equivalent memory-safety guarantee.
 

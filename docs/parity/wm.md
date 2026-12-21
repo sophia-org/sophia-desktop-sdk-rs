@@ -62,7 +62,7 @@ Build C with `make build/wm_authenticated_peer`; build Rust with
 In Sophia, set `SOPHIA_WM_AUTH_PEER` to either absolute binary path and run
 `cargo-slot sophia cargo test -p sophia-session --features native-session --lib external_sdk_wm_authenticates_then_negotiates_on_the_same_worker_connection -- --include-ignored --nocapture`.
 
-The [client guide](WM-CLIENT.md) describes ownership, errors and recovery.
+The [client guide](../guides/wm-client.md) describes ownership, errors and recovery.
 Scripted terminal checks are C's `ack_faults_and_revocation_keep_custody`
 and Rust's `ack_faults_and_revocation_preserve_exact_custody`; these do not
 replace the separate protected-admission fixture above.

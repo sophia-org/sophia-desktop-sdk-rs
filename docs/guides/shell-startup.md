@@ -50,4 +50,4 @@ The independent C and Rust `shell_startup_peer` executables each pass Sophia's
 export with supplied admission evidence and one-byte dispatch budgets.
 It does not prove protected launch, physical presentation or performance.
 Full t333 release acceptance and the other shell control differences remain
-in [API parity](API-PARITY.md).
+in [API parity](../parity/api.md).

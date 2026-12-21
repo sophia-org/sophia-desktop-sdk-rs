@@ -45,7 +45,7 @@ All require an explicitly supplied independent peer; missing isolation
 prerequisites fail rather than count as a pass. The SDK-wide foreign-binding
 smoke exercises C requester ownership, not a complete administrative binding.
 Final pins and release-wide checks remain t333 requirements. See
-[ownership and recovery](ADMIN-CLIENT.md) for buffer and failure rules.
+[ownership and recovery](../guides/admin-client.md) for buffer and failure rules.
 
 ## Earlier implementation evidence
 
@@ -181,7 +181,7 @@ The complete scripted exchange now uses these facades. Paired stalled-version
 tests cover zero/one-byte budgets, clock regression and expiry with no extra
 bytes; unsupported versions terminate without attach or fallback. Twelve Rust
 client tests and C's session/connecting tests pass, with strict Rust Clippy.
-[Ownership and recovery](ADMIN-CLIENT.md) documents both APIs and their limits.
+[Ownership and recovery](../guides/admin-client.md) documents both APIs and their limits.
 Further integrated failure cases and paired production qualification remain.
 
 Both independently built SDK peers now pass Sophia's production administrative
