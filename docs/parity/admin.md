@@ -8,9 +8,9 @@ status snapshots and explicit recovery. The five production gates in Sophia's
 `admin_external_sdk` have passed independently with both peers. The fixture
 supplies owner completion; it does not execute a physical desktop action.
 
-The pinned file contract is copied unchanged from Sophia `baedfd0c9`,
-`docs/sophia-admin-files.md`; both SDK copies have SHA-256
-`3cc2db4cce9d2154bf7765f074a7f78bd041c20bdc26903167d489f539fcba52`.
+The 2026-12-22 discovery update pins `docs/sophia-admin-files.md`
+from Sophia `0ee247aa5`. Both SDK copies have SHA-256
+`f4dc7611153e71f071fc580ebc1db2ad31f6550f1335be1f57ea69ada99f867a`.
 Its historical qualification paragraphs are not evidence for these SDKs.
 
 C names below use the `sophia_ad_` prefix. Rust methods belong to
@@ -21,6 +21,7 @@ Neither requires an application-owned protocol implementation.
 | Operation | C | Rust | Ownership and evidence |
 | --- | --- | --- | --- |
 | Connect supplied HostDomain socket | `connect_init`, `connect_ready`, `connect_take_session`; lower-level `init` from `sophia_ao` | `connecting::Connecting::new`, `ready`, `take_session`; lower-level `Session::from_opened` | Version, attach, info and catalog share one absolute deadline. C borrows a fresh pipeline and stationary state; Rust owns the socket. Independent `admin_connecting_test.c` / `tests/connecting.rs` cover partial version, expiry and unsupported version. No launch-role impersonation or fallback. |
+| Check the role version and file modes | `sophia_as_init` with `SOPHIA_AS_API` | `snapshot::Fetch::new` with `File::Api` | Both fetchers validate the exact line through EOF and clunk. C borrows caller storage. Rust owns its buffer. The caller chooses whether to query. |
 | Read service identity and limits | `info` field | `info` | Complete immutable info through EOF and clunk. Independent startup/snapshot tests cover malformed, bounded and fragmented input. |
 | Read catalog | `catalog` | `catalog_generation`, `commands` | At most 259 ordered rows; borrowed names expire on refresh. C state cannot move; Rust retains offsets into one owned buffer. Catalog codecs test all rows, malformed names/order and membership. |
 | Refresh catalog | `refresh_catalog` | `refresh_catalog` | Explicit, refused while command/snapshot active; no per-command catalog copy. Independent session tests retain a catalog across commands and refresh after invalidation. |

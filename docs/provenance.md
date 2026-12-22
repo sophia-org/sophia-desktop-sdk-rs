@@ -1,5 +1,11 @@
 # Provenance
 
+## Administrative API discovery, 2026-12-22
+
+Sophia `0ee247aa5b6159cc5cc331e05213eaa828b74875` supplies
+`spec/sophia-admin-files.md`, including the optional read-only `api`
+snapshot. See `spec/SHA256SUMS` for the exact bytes.
+
 ## Notification trial, 2026-12-19
 
 Sophia `6625ad73495c99ced0a53f215cd10ad7c04ed834` defines the

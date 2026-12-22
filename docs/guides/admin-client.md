@@ -7,6 +7,19 @@ reconnects or replays commands automatically. Both peers have passed the five pr
 gates listed in [the parity map](../parity/admin.md). Release qualification remains
 separate.
 
+## Optional discovery
+
+On an admitted root, use the snapshot fetcher with `SOPHIA_AS_API`
+in C or `snapshot::File::Api` in Rust. Drive the same walk, open,
+read and clunk operations as for `info`. A successful result matches
+`SOPHIA_AF_API_V1` (excluding the C terminator) or `protocol::API_V1`.
+The bytes borrow the supplied C storage or the Rust fetcher's buffer.
+Discard the result on any failure. Older servers can lack this file.
+
+The line describes supported file operations. Opening `commands` still
+establishes the catalog generation. Ordinary startup makes no `api`
+request. Include the new case in exhaustive matches on the file enum.
+
 ## Startup and event loop
 
 Rust's `connecting::Connecting` owns the UnixStream and negotiates version,
