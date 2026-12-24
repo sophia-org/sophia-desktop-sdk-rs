@@ -89,9 +89,14 @@ impl ShellConnection {
     /// Queue one read of the server's optional `status` line for this
     /// connection, without socket I/O. Dispatch performs it on the existing
     /// connection and leaves the event and acknowledgement cursors alone. A
-    /// request in flight or an untaken result refuses with `QueueSaturated`.
-    /// A malformed line, or one that disagrees with the negotiated epoch or
-    /// capabilities, ends the connection.
+    /// request in flight, an untaken result or an image discovery pass in
+    /// flight refuses with `QueueSaturated`; discovery in turn waits for a
+    /// status read in flight, never for an untaken result. Any refusal other
+    /// than a missing name at walk, a malformed line, or one that disagrees
+    /// with the negotiated epoch or capabilities, ends the connection during
+    /// dispatch, taken or not. There is no deadline: as with a snapshot
+    /// fetch, a server that never answers leaves the request in flight until
+    /// the connection ends.
     pub fn request_status(&mut self) -> Result<(), ShellClientError> {
         self.wire.request_status()
     }

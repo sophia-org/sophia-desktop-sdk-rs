@@ -42,7 +42,22 @@ pub(super) struct StatusFetch {
     phase: Phase,
     tag: Tag,
     fid: Fid,
+    /// The open's iounit; zero means the server set no limit of its own.
+    iounit: u32,
     buf: Vec<u8>,
+}
+
+impl StatusFetch {
+    /// The next read: one byte more than the ceiling still allows, so an
+    /// oversized line shows, and never more than the open's iounit.
+    fn count(&self) -> u32 {
+        let want = (STATUS_BYTES - self.buf.len()) as u32 + 1;
+        if self.iounit == 0 {
+            want
+        } else {
+            want.min(self.iounit)
+        }
+    }
 }
 
 /// The line must be exactly what this connection negotiated: any other
@@ -73,10 +88,12 @@ pub(crate) fn parse_status(bytes: &[u8], epoch: u64, selected: u64) -> Option<Sh
 }
 
 impl FileWire {
-    /// Queue one read of `status`. A request in flight or an untaken result
-    /// refuses with `QueueSaturated` and changes nothing.
+    /// Queue one read of `status`. A request in flight, an untaken result or
+    /// an image discovery pass in flight refuses with `QueueSaturated` and
+    /// changes nothing. Discovery in turn waits for a status read in flight,
+    /// never for an untaken result.
     pub(crate) fn request_status(&mut self) -> Result<(), ShellClientError> {
-        if self.status_fetch.is_some() || self.status.is_some() {
+        if self.status_fetch.is_some() || self.status.is_some() || self.image_fetch.is_some() {
             return Err(ShellClientError::QueueSaturated);
         }
         let (tag, fid) = self.pipeline.walk(self.root, &[b"status"])?;
@@ -84,6 +101,7 @@ impl FileWire {
             phase: Phase::Walk,
             tag,
             fid,
+            iounit: 0,
             buf: Vec::new(),
         });
         Ok(())
@@ -106,6 +124,8 @@ impl FileWire {
         }
         let fid = fetch.fid;
         match (fetch.phase, reply) {
+            // Only a walk that finds no such name is an older server. The
+            // same errno from open or read is a fault, like any other.
             (Phase::Walk, Reply::Error(errno)) if *errno == Errno::ENOENT => {
                 self.status_fetch = None;
                 self.status = Some(ShellStatus::Unsupported);
@@ -114,9 +134,9 @@ impl FileWire {
                 fetch.tag = self.pipeline.lopen(fid, O_RDONLY)?;
                 fetch.phase = Phase::Open;
             }
-            (Phase::Open, Reply::Lopen { .. }) => {
-                // One byte more than the ceiling, so an oversized line shows.
-                fetch.tag = self.pipeline.read(fid, 0, STATUS_BYTES as u32 + 1)?;
+            (Phase::Open, Reply::Lopen { iounit, .. }) => {
+                fetch.iounit = *iounit;
+                fetch.tag = self.pipeline.read(fid, 0, fetch.count())?;
                 fetch.phase = Phase::Read;
             }
             (Phase::Read, Reply::Read(data)) if data.is_empty() => {
@@ -135,8 +155,9 @@ impl FileWire {
                     return Err(ShellClientError::Protocol("shell status over its ceiling"));
                 }
                 fetch.buf.extend_from_slice(data);
-                let (offset, left) = (fetch.buf.len() as u64, STATUS_BYTES - fetch.buf.len());
-                fetch.tag = self.pipeline.read(fid, offset, left as u32 + 1)?;
+                fetch.tag = self
+                    .pipeline
+                    .read(fid, fetch.buf.len() as u64, fetch.count())?;
             }
             _ => return Err(ShellClientError::Protocol("shell status refused")),
         }

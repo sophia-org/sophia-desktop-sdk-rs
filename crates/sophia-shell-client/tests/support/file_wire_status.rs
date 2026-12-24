@@ -120,3 +120,61 @@ fn a_malformed_or_mismatched_status_line_ends_the_connection() {
         assert!(connection.take_status().is_none(), "{what}");
     }
 }
+
+/// The open's iounit bounds every read, the end-of-file probe included. This
+/// peer refuses a larger request outright; it does not answer it short.
+#[test]
+fn every_status_read_stays_within_the_opens_iounit() {
+    let profile = bar(0);
+    let selected = profile.capabilities;
+    let (mut connection, mut peer) = connect(profile);
+    peer.object_iounit = Some(7);
+    let bytes = line(EPOCH, selected, 2, 96);
+    publish(&mut peer, "status", 90, bytes.clone(), usize::MAX);
+    assert_eq!(
+        status(&mut connection, &mut peer),
+        ShellStatus::Available {
+            epoch: EPOCH,
+            selected_capabilities: selected,
+            journal_records: 2,
+            journal_bytes: 96,
+        }
+    );
+    let reads: Vec<_> = peer
+        .object_reads
+        .iter()
+        .filter(|read| read.node == "status")
+        .collect();
+    assert!(reads.iter().all(|read| read.count <= 7), "{reads:?}");
+    // The whole line in sevens, then one read that finds the end: a short
+    // final read is not the end.
+    assert_eq!(reads.len(), bytes.len().div_ceil(7) + 1);
+    assert_eq!(reads.last().unwrap().returned, 0);
+}
+
+/// Only a walk that finds no such name is an older server. The same errno
+/// from open or from read is a fault and ends the connection, untaken.
+#[test]
+fn enoent_after_walk_is_a_fault_not_an_older_server() {
+    for stage in ["open", "read"] {
+        let profile = bar(0);
+        let selected = profile.capabilities;
+        let (mut connection, mut peer) = connect(profile);
+        publish(&mut peer, "status", 90, line(EPOCH, selected, 1, 48), 64);
+        if stage == "open" {
+            peer.open_error_nodes.insert("status".to_owned(), 2);
+        } else {
+            peer.object_read_error = Some(2);
+        }
+        connection.request_status().unwrap();
+        assert!(
+            matches!(
+                fail(&mut connection, &mut peer),
+                ShellClientError::Protocol(_)
+            ),
+            "{stage}"
+        );
+        assert!(connection.take_status().is_none(), "{stage}");
+        assert_eq!(peer.walk_count("status"), 1, "{stage}");
+    }
+}
