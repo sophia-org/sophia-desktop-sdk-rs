@@ -86,6 +86,23 @@ impl ShellConnection {
         self.wire.request_snapshot(request)
     }
 
+    /// Queue one read of the server's optional `status` line for this
+    /// connection, without socket I/O. Dispatch performs it on the existing
+    /// connection and leaves the event and acknowledgement cursors alone. A
+    /// request in flight or an untaken result refuses with `QueueSaturated`.
+    /// A malformed line, or one that disagrees with the negotiated epoch or
+    /// capabilities, ends the connection.
+    pub fn request_status(&mut self) -> Result<(), ShellClientError> {
+        self.wire.request_status()
+    }
+
+    /// The result of `request_status` once dispatch has completed it, taken
+    /// once. An older server without the file gives `ShellStatus::Unsupported`.
+    /// The counts are occupancy at the server's open. Request again to refresh.
+    pub fn take_status(&mut self) -> Option<crate::ShellStatus> {
+        self.wire.take_status()
+    }
+
     pub fn journal_progress(&self) -> JournalProgress {
         self.wire.journal_progress()
     }
