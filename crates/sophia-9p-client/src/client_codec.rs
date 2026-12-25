@@ -21,7 +21,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
-use rustix::net::{AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+#[cfg(not(target_os = "macos"))]
+use rustix::net::{AddressFamily, SocketFlags};
+use rustix::net::{SocketAddrUnix, SocketType};
 use std::os::unix::net::UnixStream;
 
 use crate::records::{Errno, Qid, QidKind};
@@ -434,6 +436,9 @@ pub(crate) fn receive_blocking(
 /// `O_NONBLOCK` at the file-descriptor level; a caller doing a blocking
 /// handshake over it sets its own blocking mode and timeouts first.
 pub(crate) fn connect_by(path: &Path, deadline: Instant) -> Result<UnixStream, ConnectError> {
+    #[cfg(target_os = "macos")]
+    let socket = crate::darwin_socket::unix_socket(SocketType::STREAM).map_err(connect_errno)?;
+    #[cfg(not(target_os = "macos"))]
     let socket = rustix::net::socket_with(
         AddressFamily::UNIX,
         SocketType::STREAM,
