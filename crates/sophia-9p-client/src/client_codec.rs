@@ -16,7 +16,9 @@
 //! call site and stays there. This module hands back `Option`/`Result`
 //! values a caller narrates in its own words.
 
-use std::io::{self, Read, Write};
+#[cfg(not(target_os = "macos"))]
+use std::io::Read;
+use std::io::{self, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -363,6 +365,10 @@ pub(crate) fn send_blocking(
     frame.extend_from_slice(body);
     let mut written = 0;
     while written < frame.len() {
+        #[cfg(target_os = "macos")]
+        crate::darwin_timeout::set_write(stream, time_left(deadline)?)
+            .map_err(|e| ConnectError::Io(e.kind()))?;
+        #[cfg(not(target_os = "macos"))]
         stream
             .set_write_timeout(Some(time_left(deadline)?))
             .map_err(|e| ConnectError::Io(e.kind()))?;
@@ -409,11 +415,16 @@ pub(crate) fn receive_blocking(
                 buffer[HEADER..].to_vec(),
             ));
         }
+        #[cfg(not(target_os = "macos"))]
         stream
             .set_read_timeout(Some(time_left(deadline)?))
             .map_err(|e| ConnectError::Io(e.kind()))?;
         let mut chunk = vec![0u8; wanted - buffer.len()];
-        match stream.read(&mut chunk) {
+        #[cfg(target_os = "macos")]
+        let result = crate::darwin_timeout::read(stream, &mut chunk, time_left(deadline)?);
+        #[cfg(not(target_os = "macos"))]
+        let result = stream.read(&mut chunk);
+        match result {
             Ok(0) => return Err(ConnectError::Io(io::ErrorKind::UnexpectedEof)),
             Ok(count) => buffer.extend_from_slice(&chunk[..count]),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
