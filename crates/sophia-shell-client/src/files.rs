@@ -232,13 +232,17 @@ struct ObjectFetch {
 
 /// Snapshot feeds the file wire fetches, and each one's encoded cap
 /// (docs/sophia-shell-files.md, snapshot objects).
-const FEEDS: [(ShellFileKind, usize); 6] = [
+const FEEDS: [(ShellFileKind, usize); 7] = [
     (ShellFileKind::Outputs, SHELL_FILE_OUTPUTS_MAX_BYTES),
     (ShellFileKind::Catalog, SHELL_FILE_MAX_OBJECT_BYTES),
     (ShellFileKind::Indicators, SHELL_FILE_INDICATORS_MAX_BYTES),
     (ShellFileKind::Descriptors, SHELL_FILE_DESCRIPTORS_MAX_BYTES),
     (ShellFileKind::Tabs, SHELL_FILE_TABS_MAX_BYTES),
     (ShellFileKind::Shortcuts, SHELL_FILE_SHORTCUTS_MAX_BYTES),
+    (
+        ShellFileKind::FocusedLabels,
+        SHELL_FILE_FOCUSED_LABELS_MAX_BYTES,
+    ),
 ];
 
 fn feed_index(kind: ShellFileKind) -> Option<usize> {

@@ -100,6 +100,7 @@ pub(crate) enum Inbound {
     Content(TransactionId, ShellContentRecord),
     Frame(sophia_shell_protocol::shell_files::ShellFrameRecord),
     Indicators(TransactionId, ShellIndicatorSnapshot),
+    FocusedLabels(TransactionId, sophia_shell_protocol::ShellFocusedLabels),
     IndicatorOutcome(TransactionId, ShellIndicatorActivationOutcome),
     Catalog(TransactionId, ShellPersistentCatalog),
     CatalogOutcome(TransactionId, CatalogActivationOutcome),

@@ -592,11 +592,14 @@ impl Peer {
     }
 
     pub fn published(&mut self, object: ShellFileKind, generation: u64, qid: u64) -> Vec<u8> {
-        let body = encode_shell_file_object_published_body(ShellFileObjectPublished {
-            object,
-            generation,
-            qid,
-        })
+        let body = encode_shell_file_object_published_body_at_revision(
+            ShellFileObjectPublished {
+                object,
+                generation,
+                qid,
+            },
+            self.profile.revision,
+        )
         .unwrap();
         self.event(ShellFileKind::ObjectPublished, &body)
     }

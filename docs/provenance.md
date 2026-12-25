@@ -8,8 +8,8 @@ kind 8 for revision 10 (Sophia t043) and words the stall limit from the first
 blockage (t406). The commit is not on Sophia's master yet, so its hash can
 change. See `spec/SHA256SUMS` for the digests.
 
-`sophia-shell-protocol` has the codec. `sophia-shell-client` does not fetch or
-deliver the object yet, and the C SDK has no counterpart (Sophia t333).
+`sophia-shell-protocol` has the codec, and `sophia-shell-client` delivers the
+object through `poll_focused_labels` and `take_focused_labels`.
 
 ## Shell journal credit and order, 2026-12-24
 

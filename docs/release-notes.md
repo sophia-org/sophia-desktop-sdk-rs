@@ -9,6 +9,9 @@ claim that deployed roles require authentication.
 New public enum variants require downstream exhaustive matches to be updated.
 The profile copy describes Sophia's candidate opt-in export seam.
 
+Adds `ShellFileKind::FocusedLabels` and the focused-window labels a revision 10
+bar receives with capability bit 22 (Sophia t043).
+
 Adds `sophia-lock-protocol`, the lock provider's experimental file contract
 codec (no client), and `Pipeline::write_secret` in `sophia-9p-client`, which zeroes
 every copy of a secret request it leaves behind. Both are additive.

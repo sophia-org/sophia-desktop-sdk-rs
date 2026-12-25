@@ -56,7 +56,7 @@ use std::time::Duration;
 pub use sophia_9p_client::pipeline::IoInterest;
 
 use sophia_shell_protocol::{
-    ContentAdmissionRefused, ShellContentRecord, ShellIndicatorActivation,
+    ContentAdmissionRefused, ShellContentRecord, ShellFocusedLabels, ShellIndicatorActivation,
     ShellIndicatorActivationOutcome, ShellIndicatorSnapshot, ShellV1ServerWelcome, TransactionId,
 };
 
@@ -726,6 +726,35 @@ impl ShellConnection {
             };
         };
         Ok(Some((transaction, snapshot)))
+    }
+
+    /// Take the newest complete focused-window labels (revision 10, bit 22).
+    /// They replace every earlier label: an output without a row has none.
+    pub fn poll_focused_labels(
+        &mut self,
+    ) -> Result<Option<(TransactionId, ShellFocusedLabels)>, ShellClientError> {
+        self.poll_io()?;
+        self.take_focused_labels()
+    }
+
+    /// Drain one already-buffered observation without additional socket I/O.
+    pub fn take_focused_labels(
+        &mut self,
+    ) -> Result<Option<(TransactionId, ShellFocusedLabels)>, ShellClientError> {
+        let at = self
+            .inbox
+            .iter()
+            .position(|item| matches!(item, Inbound::FocusedLabels(_, _)));
+        let Some(Inbound::FocusedLabels(transaction, labels)) =
+            at.and_then(|index| self.inbox.remove(index))
+        else {
+            return if self.wire.peer_closed() {
+                Err(ShellClientError::PeerClosed)
+            } else {
+                Ok(None)
+            };
+        };
+        Ok(Some((transaction, labels)))
     }
 
     /// Queue one activation naming an exact published indicator generation.
