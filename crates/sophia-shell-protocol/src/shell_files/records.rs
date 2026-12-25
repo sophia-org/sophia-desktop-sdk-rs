@@ -27,6 +27,7 @@ pub const SHELL_FILE_MAX_CANDIDATE_BYTES: usize = 8192;
 pub const SHELL_FILE_DESCRIPTORS_MAX_BYTES: usize = 4096;
 pub const SHELL_FILE_TABS_MAX_BYTES: usize = 1_048_576;
 pub const SHELL_FILE_SHORTCUTS_MAX_BYTES: usize = 131_072;
+pub const SHELL_FILE_FOCUSED_LABELS_MAX_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u16)]
@@ -38,6 +39,7 @@ pub enum ShellFileKind {
     Descriptors = 5,
     Tabs = 6,
     Shortcuts = 7,
+    FocusedLabels = 8,
     Negotiated = 16,
     Refused = 17,
     Submitted = 18,

@@ -29,6 +29,7 @@ pub fn shell_file_class(kind: ShellFileKind) -> ShellFileClass {
         | ShellFileKind::Descriptors
         | ShellFileKind::Tabs
         | ShellFileKind::Shortcuts
+        | ShellFileKind::FocusedLabels
         | ShellFileKind::ImageLimits
         | ShellFileKind::ImageFormats => ShellFileClass::Object,
         ShellFileKind::Negotiate
@@ -284,6 +285,9 @@ pub(super) fn kind_at_revision(
     // ObjectPublished must not acquire new vocabulary through this addition.
     // The same image lifecycle records serve r9 ISB and optional r10 DMA-BUF.
     // Negotiated source-kind admission belongs to the role owner, not the codec.
+    if revision == 10 && value == 8 {
+        return Ok(ShellFileKind::FocusedLabels);
+    }
     if revision == 13 {
         match value {
             55 => return Ok(ShellFileKind::FrameStreamOpened),

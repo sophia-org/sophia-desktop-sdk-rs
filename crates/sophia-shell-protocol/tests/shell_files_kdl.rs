@@ -1133,3 +1133,76 @@ fn indicator_activate_body_matches_kdl() {
         &expected,
     );
 }
+
+// ---------------------------------------------------------------------
+// t043: focused-window labels (r10, bit 22)
+// ---------------------------------------------------------------------
+
+#[test]
+fn focused_labels_body_and_rows_match_kdl() {
+    let kdl = parse_kdl();
+    let prefix = find_block(&kdl.prefixes, "FocusedLabels");
+    let row = find_block(&kdl.rows, "FocusedLabelEntry");
+    let texts = ["Editor", ""];
+    let value = ShellFileFocusedLabels {
+        transaction: TransactionId::from_raw(5004),
+        labels: ShellFocusedLabels {
+            connection_epoch: 231,
+            generation: 232,
+            labels: vec![
+                ShellFocusedLabel {
+                    output: OutputId::from_raw(41),
+                    output_generation: 42,
+                    label: Some(DisplayLabel {
+                        text: texts[0].into(),
+                        redacted: true,
+                    }),
+                },
+                ShellFocusedLabel {
+                    output: OutputId::from_raw(43),
+                    output_generation: 44,
+                    label: None,
+                },
+            ],
+        },
+    };
+    let body = encode_shell_file_focused_labels_body(&value).unwrap();
+    assert_eq!(body.len(), prefix.size + 2 * row.size);
+    verify_block(
+        &body,
+        0,
+        "FocusedLabels",
+        &prefix.fields,
+        &BTreeMap::from([
+            ("transaction", 5004),
+            ("connection_epoch", 231),
+            ("generation", 232),
+            ("row_count", 2),
+        ]),
+    );
+    let rows = [(41, 42, 1, 1), (43, 44, 0, 0)].map(|(id, generation, present, redacted)| {
+        BTreeMap::from([
+            ("output_id", id),
+            ("output_generation", generation),
+            ("label_present", present),
+            ("label_redacted", redacted),
+        ])
+    });
+    verify_rows(
+        &body,
+        prefix.size,
+        row.size,
+        "FocusedLabelEntry",
+        &row.fields,
+        &rows,
+    );
+    for (index, text) in texts.into_iter().enumerate() {
+        verify_text_field(
+            &body,
+            prefix.size + index * row.size,
+            "FocusedLabelEntry",
+            text_field(row, "label"),
+            text,
+        );
+    }
+}
