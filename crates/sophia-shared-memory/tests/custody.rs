@@ -40,6 +40,7 @@ fn ring_lifetime_and_backpressure() {
         let layout = Layout::new(slots, 921600).unwrap();
         let mut writer = ProducerRing::new(layout, 77).unwrap();
         let mut reader = writer.reader().unwrap();
+        assert!(matches!(writer.reader(), Err(Error::Busy)));
         let mut pool = SnapshotPool::new(2, layout.capacity()).unwrap();
         let mut active = Vec::new();
         for value in 0..slots {
@@ -155,7 +156,7 @@ fn seals_survive_duplicate_and_writer_exit() {
     drop(frame);
     assert_eq!(view.bytes(), &[0; 1024]);
     let layout = Layout::new(2, 1024).unwrap();
-    let writer = ProducerRing::new(layout, 9).unwrap();
+    let mut writer = ProducerRing::new(layout, 9).unwrap();
     let reader = writer.reader().unwrap();
     let file = File::from(reader.descriptor().try_clone_to_owned().unwrap());
     assert!(file.set_len(0).is_err());

@@ -85,7 +85,7 @@ impl Drop for Map {
 
 pub(super) struct Writer {
     map: Map,
-    fd: OwnedFd,
+    fd: Option<OwnedFd>,
 }
 impl Writer {
     pub fn new(len: usize) -> Result<Self> {
@@ -106,11 +106,11 @@ impl Writer {
         }
         seal(&fd, SIZE)?;
         let map = Map::new(fd.as_fd(), len, libc::PROT_READ | libc::PROT_WRITE)?;
-        Ok(Self { map, fd })
+        Ok(Self { map, fd: Some(fd) })
     }
     pub fn ring(len: usize) -> Result<Self> {
         let writer = Self::new(len)?;
-        seal(&writer.fd, RING & !SIZE)?;
+        seal(writer.fd.as_ref().ok_or(Error::Invalid)?, RING & !SIZE)?;
         Ok(writer)
     }
     pub fn bytes_mut(&mut self) -> &mut [u8] {
@@ -121,11 +121,14 @@ impl Writer {
     pub fn freeze(self) -> Result<Frozen> {
         let len = self.map.len;
         drop(self.map);
-        seal(&self.fd, FIXED & !SIZE)?;
-        Frozen::import(self.fd, len)
+        let fd = self.fd.ok_or(Error::Invalid)?;
+        seal(&fd, FIXED & !SIZE)?;
+        Frozen::import(fd, len)
     }
-    pub fn reader(&self) -> Result<Reader> {
-        Reader::import(self.fd.try_clone()?, self.map.len)
+    pub fn reader(&mut self) -> Result<Reader> {
+        // Keep only the fork-excluded mapping in the producer. The registered
+        // reader takes the existing sealed descriptor before any child starts.
+        Reader::import(self.fd.take().ok_or(Error::Busy)?, self.map.len)
     }
 }
 

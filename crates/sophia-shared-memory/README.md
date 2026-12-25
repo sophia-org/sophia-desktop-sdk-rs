@@ -60,7 +60,9 @@ No caller silently falls back to another path.
    consistency nor authorship. Retain only a lease on the private result.
    Once capture ends, the owner can release the exact source offer independently
    of retained leases. Duplicate and stale releases fail. Retire the epoch on
-   disconnect. Only one logical consumer is tracked per registration.
+   disconnect. Registration is one-shot. Discard the ring on registration
+   failure. On Linux the sealed descriptor moves to the reader. The producer
+   retains its existing writable mapping and no extra file reference.
 5. Notifications are hints. Use the caller's readiness loop. Publish state
    before signalling, coalesce when already signalled, drain until would-block,
    arm and recheck state before sleeping. Handle EOF and signal errors as

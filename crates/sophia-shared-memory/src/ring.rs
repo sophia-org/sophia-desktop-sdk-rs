@@ -59,6 +59,7 @@ pub struct ProducerRing {
     source: platform::Writer,
     layout: Layout,
     epoch: u64,
+    registered: bool,
     next: usize,
     generation: [u64; MAX_SLOTS],
     busy: [Option<Offer>; MAX_SLOTS],
@@ -73,13 +74,18 @@ impl ProducerRing {
             source: platform::Writer::ring(layout.source_bytes())?,
             layout,
             epoch,
+            registered: false,
             next: 0,
             generation: [0; MAX_SLOTS],
             busy: [None; MAX_SLOTS],
         })
     }
     /// Create once at registration. The reader owns an independent reference.
-    pub fn reader(&self) -> Result<RingReader> {
+    pub fn reader(&mut self) -> Result<RingReader> {
+        if self.registered {
+            return Err(Error::Busy);
+        }
+        self.registered = true;
         Ok(RingReader::new(
             self.layout,
             self.epoch,
