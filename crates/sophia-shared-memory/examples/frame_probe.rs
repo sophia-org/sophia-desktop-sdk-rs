@@ -15,6 +15,44 @@ struct Case {
     frames: usize,
     staged: bool,
     slow: bool,
+    verifier: Verifier,
+}
+
+#[derive(Clone, Copy)]
+enum Verifier {
+    Scalar,
+    Reduce,
+}
+
+impl Verifier {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Scalar => "scalar",
+            Self::Reduce => "reduce",
+        }
+    }
+
+    // Check the entire private frame against this fixture's repeating pixel.
+    // Neither mode substitutes for application-specific validation.
+    fn matches(self, data: &[u8], expected: [u8; 4]) -> bool {
+        let (pixels, tail) = data.as_chunks::<4>();
+        if pixels.is_empty() || !tail.is_empty() {
+            return false;
+        }
+        match self {
+            Self::Scalar => data.chunks_exact(4).all(|p| p == expected),
+            Self::Reduce => {
+                // XOR sets a bit for every mismatch. OR preserves it even
+                // when the same bit differs in many pixels. LLVM can group
+                // these independent comparisons into vector operations.
+                let expected = u32::from_ne_bytes(expected);
+                pixels
+                    .iter()
+                    .fold(0u32, |mask, p| mask | (u32::from_ne_bytes(*p) ^ expected))
+                    == 0
+            }
+        }
+    }
 }
 
 fn resources() -> [i64; 6] {
@@ -88,7 +126,7 @@ fn consume(mut s: UnixStream, mut reader: RingReader, case: Case) {
         let frame = reader.capture(offer, &mut pool).unwrap();
         // Both arms pay for a full content check, always on the private copy.
         let expected = pixel(i);
-        assert!(frame.bytes().chunks_exact(4).all(|p| p == expected));
+        assert!(case.verifier.matches(frame.bytes(), expected));
         *entry = Some(frame);
         if case.slow {
             std::thread::sleep(Duration::from_millis(1));
@@ -140,14 +178,18 @@ fn produce(
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    assert_eq!(
-        args.len(),
-        6,
-        "direct|staged bytes slots keep frames burst|slow"
+    assert!(
+        (6..=7).contains(&args.len()),
+        "direct|staged bytes slots keep frames burst|slow [scalar|reduce]"
     );
     let number = |i: usize| args[i].parse::<usize>().unwrap();
     let case = Case {
         layout: Layout::new(number(2), number(1)).unwrap(),
+        verifier: match args.get(6).map(String::as_str) {
+            None | Some("scalar") => Verifier::Scalar,
+            Some("reduce") => Verifier::Reduce,
+            _ => panic!("verifier"),
+        },
         keep: number(3),
         frames: number(4),
         staged: match &args[0][..] {
@@ -228,9 +270,10 @@ fn main() {
     let slots = case.layout.slots();
     let copies = 1 + usize::from(case.staged);
     println!(
-        r#"{{"arm":"{}","workload":"{}","bytes":{bytes},"slots":{slots},"keep":{},"frames":{},"producer":{parent:?},"consumer":{child:?},"p99_ns":{p99},"elapsed_us":{elapsed},"setup_warm_us":{setup},"teardown_us":{teardown},"source_bytes":{},"pool_bytes":{},"copy_bytes_per_frame":{},"control_records":{}}}"#,
+        r#"{{"arm":"{}","workload":"{}","verifier":"{}","bytes":{bytes},"slots":{slots},"keep":{},"frames":{},"producer":{parent:?},"consumer":{child:?},"p99_ns":{p99},"elapsed_us":{elapsed},"setup_warm_us":{setup},"teardown_us":{teardown},"source_bytes":{},"pool_bytes":{},"copy_bytes_per_frame":{},"control_records":{}}}"#,
         args[0],
         args[5],
+        case.verifier.name(),
         case.keep,
         case.frames,
         case.layout.source_bytes(),
@@ -238,4 +281,29 @@ fn main() {
         bytes * copies,
         case.frames * 2
     );
+}
+
+#[test]
+fn exact_verifiers_reject_partial_or_corrupted_frames() {
+    let pixel = [0, 1, 128, 255];
+    for verifier in [Verifier::Scalar, Verifier::Reduce] {
+        assert!(!verifier.matches(&[], pixel));
+        for n in [1, 2, 15, 16, 17, 63, 64, 65, 1025] {
+            let mut data = pixel.repeat(n);
+            assert!(verifier.matches(&data, pixel));
+            for index in 0..data.len() {
+                data[index] ^= 1;
+                assert!(!verifier.matches(&data, pixel));
+                data[index] ^= 1;
+            }
+            for partial in 1..=3 {
+                assert!(!verifier.matches(&data[..data.len() - partial], pixel));
+            }
+            // Repeated errors must not cancel in a reduction.
+            for p in data.chunks_exact_mut(4) {
+                p[3] ^= 128;
+            }
+            assert!(!verifier.matches(&data, pixel));
+        }
+    }
 }

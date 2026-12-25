@@ -220,7 +220,11 @@ pub struct SnapshotPool {
 impl SnapshotPool {
     pub fn new(count: usize, capacity: usize) -> Result<Self> {
         Layout::new(count, capacity)?;
-        let storage = (0..count).map(|_| Arc::from(vec![0u8; capacity])).collect();
+        // An exact iterator lets Arc initialize its allocation directly.
+        // Arc::from(Vec) first builds a separate payload and copies it.
+        let storage = (0..count)
+            .map(|_| std::iter::repeat_n(0u8, capacity).collect::<Arc<[u8]>>())
+            .collect();
         Ok(Self { storage, capacity })
     }
     pub fn reserved_bytes(&self) -> usize {

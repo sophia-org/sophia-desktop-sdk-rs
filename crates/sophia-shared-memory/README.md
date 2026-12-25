@@ -124,3 +124,17 @@ only that comparison. Idle readiness, isolation, cleanup, cross-platform
 evidence and production admission require separate review. This fixture does
 not time the compositor, compare against an existing application or establish
 zero-copy transport.
+
+### Comparing the fixture's pixel checks
+
+The default `scalar` verifier retains the original per-pixel equality check.
+Pass `--verifier reduce` to the Python driver, or append `reduce` after the
+workload when invoking the example directly. Both reject incomplete pixels
+and check the same private bytes. The reduction uses safe integer operations
+that the compiler can vectorize. Compare fill arms with the same verifier.
+Report any difference between verifiers as fixture CPU. It cannot establish
+a storage or compositor improvement. Run the corruption cases separately.
+
+```sh
+cargo-slot sophia-desktop-sdk-rs cargo test --locked --offline -p sophia-shared-memory --example frame_probe
+```
