@@ -1,5 +1,13 @@
 # C and Rust SDK API parity
 
+## 9P refusals, 2026-12-26
+
+The Rust and C SDKs name the same 23 wire numbers. Both preserve unlisted
+values in a 32-bit field. The policy peers use literal 11 for an idle read
+and 35 for a terminal refusal, independent of the host. The C image and
+inspection interfaces still need to separate local and remote errors
+(Sophia t256).
+
 ## Experimental shared memory, 2026-12-25
 
 **This is a gap, not parity.** Both SDKs carry the same experimental storage:
