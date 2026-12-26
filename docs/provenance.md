@@ -2,7 +2,7 @@
 
 ## Shared pixel records and image discovery, 2026-12-26
 
-Signed Sophia revision `5167e5c8cb59f0b8e374569253b7388adc5fc2ae` supplies
+Signed Sophia revision `07cddc781467ecdcccecdec3d2cbbe5738a78417` supplies
 the shared pixel memory contract, its version 1 KDL and four tables, and
 the shell and image channel contracts. The copies in `spec/` and
 `spec/golden/` are checked by `spec/SHA256SUMS`. Both SDKs test the same
