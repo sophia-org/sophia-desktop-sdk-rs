@@ -1,10 +1,7 @@
-//! **Draft.** Byte codec for the shared pixel memory contract, version 1
-//! (`docs/sophia-shared-pixel-memory.md` in the Sophia tree, ledger t444).
-//! It follows draft 3 of the t444 byte manifest (SHA-256 `edb21d46`...).
-//! Application channel records follow Sophia draft 769925c1e.
-//! Record sizes, magics and codes are not frozen. No client, server or
-//! negotiation uses this module, and shell revision 10 keeps the separate
-//! records in [`shell_files`](crate::shell_files).
+//! Byte codec for the version 1 shared pixel memory contract. The KDL,
+//! contract and golden tables in `spec/` include the application channel.
+//! This module does not negotiate a channel. Shell revision 10 uses
+//! the separate records in [`shell_files`](crate::shell_files).
 //!
 //! [`Record::decode`] takes the expected [`Role`] and [`Family`] and exactly
 //! one whole record. The caller knows both from the file or socket the bytes

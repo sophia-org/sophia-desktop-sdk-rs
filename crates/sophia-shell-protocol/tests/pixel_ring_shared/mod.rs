@@ -1,19 +1,16 @@
-//! The shared corpus of both codec owners, as Sophia keeps it in
-//! `protocol/golden`. The files are unchanged copies;
-//! `fixtures/pixel-ring-shared/vectors.sha256` holds their digests. This is a
-//! module of the draft 3 runner so that both build records the same way.
+//! Read the same version 1 tables as the C SDK, directly from `spec/golden`.
+//! Their digests are in `spec/SHA256SUMS`.
 //!
 //! A refused layout or admission row says `reject`. The result is compared as
 //! it is: a success with zero bytes must not pass for a refusal.
 
 use super::*;
 
-const RECORDS: &str =
-    include_str!("../fixtures/pixel-ring-shared/sophia-shared-pixel-memory-v1.tsv");
+const RECORDS: &str = include_str!("../../../../spec/golden/sophia-shared-pixel-memory-v1.tsv");
 const LAYOUT: &str =
-    include_str!("../fixtures/pixel-ring-shared/sophia-shared-pixel-memory-layout-v1.tsv");
+    include_str!("../../../../spec/golden/sophia-shared-pixel-memory-layout-v1.tsv");
 const ADMISSION: &str =
-    include_str!("../fixtures/pixel-ring-shared/sophia-shared-pixel-memory-admission-v1.tsv");
+    include_str!("../../../../spec/golden/sophia-shared-pixel-memory-admission-v1.tsv");
 
 /// `None` where the table refuses, else a count above zero.
 fn count(text: &str) -> Option<u64> {

@@ -1,4 +1,4 @@
-//! The draft shared pixel memory records. Every hex vector here was written by
+//! The version 1 shared pixel memory records. Every hex vector here was written by
 //! hand from the field tables, never printed by the encoder. Each word of a
 //! vector has a distinct value, so exchanged fields show.
 
