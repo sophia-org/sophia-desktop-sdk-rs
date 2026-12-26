@@ -26,9 +26,24 @@ on error. The Linux importer consumes the received descriptor on every
 outcome. Receive it close-on-exec. Check grow, shrink, write and seal seals
 before trusting the size. A reusable source uses the future-write seal in
 place of the write seal. It cannot qualify as immutable on that basis.
-Darwin accepts no external port as proof of ownership or immutability.
-Independent launch, protected Mach handoff and session authentication remain
-outside this experiment. Other targets refuse storage creation. FreeBSD and
+The Rust experimental ring can also cross a supervised Darwin exec. The
+producer chooses exactly one registration, either a local reader or a
+`mach_entry()`. The latter owns a send right. Borrow its name for one
+COPY_SEND to the private inbox, then drop the entry. Never send its
+numeric value as application data. On failure retire the ring.
+
+The receiving owner must validate the Mach descriptor and kernel sender,
+check the current session and hold the received right through
+`RingReader::import_mach`. Drop the right on success or error. Use locally
+chosen geometry and epoch. The map is read-only, excluded from fork, and
+read only through kernel copies. A successful map proves neither logical
+length nor immutability. Retain only private leases and check authorization
+again before delivery. The OS handoff and authentication belong to the
+caller. The new adapter is for the fixed, supervised Rust diagnostic. It
+adds no public role operation. Independent Mach registration in the C SDK
+remains unqualified. Do not advertise this as a shared client capability.
+
+Other targets refuse storage creation. FreeBSD and
 Redox need native evidence for size, permissions, lifetime and release before
 either can advertise support.
 

@@ -14,6 +14,9 @@ mod platform;
 #[path = "unsupported.rs"]
 mod platform;
 
+#[cfg(target_os = "macos")]
+pub use platform::MachRingEntry;
+
 mod ring;
 pub use ring::{FrameLease, Layout, Offer, ProducerRing, RingReader, SlotGuard, SnapshotPool};
 

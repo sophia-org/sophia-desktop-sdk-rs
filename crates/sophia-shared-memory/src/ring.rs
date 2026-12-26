@@ -80,12 +80,23 @@ impl ProducerRing {
             busy: [None; MAX_SLOTS],
         })
     }
-    /// Create once at registration. The reader owns an independent reference.
-    pub fn reader(&mut self) -> Result<RingReader> {
+    fn register(&mut self) -> Result<()> {
         if self.registered {
             return Err(Error::Busy);
         }
         self.registered = true;
+        Ok(())
+    }
+    /// Register once for handoff to a supervised, independently spawned reader.
+    /// Do not also create a local reader. Discard this ring on handoff failure.
+    #[cfg(target_os = "macos")]
+    pub fn mach_entry(&mut self) -> Result<crate::MachRingEntry> {
+        self.register()?;
+        self.source.ring_entry()
+    }
+    /// Create once at registration. The reader owns an independent reference.
+    pub fn reader(&mut self) -> Result<RingReader> {
+        self.register()?;
         Ok(RingReader::new(
             self.layout,
             self.epoch,
@@ -162,6 +173,27 @@ impl RingReader {
             seen: [0; MAX_SLOTS],
         }
     }
+    /// Borrow a Mach send right only for the duration of this call. The caller
+    /// owns and releases the right on every outcome. Choose layout and epoch
+    /// locally. Mapping does not validate the source's logical length, prove
+    /// immutability or admit a client. Access uses bounded kernel copies only.
+    ///
+    /// # Safety
+    /// Hold a live memory-entry send right issued by the intended supervised
+    /// producer throughout this call. Never pass a name supplied as data.
+    #[cfg(target_os = "macos")]
+    #[allow(unsafe_code)]
+    pub unsafe fn import_mach(name: libc::mach_port_t, layout: Layout, epoch: u64) -> Result<Self> {
+        if epoch == 0 {
+            return Err(Error::Invalid);
+        }
+        Ok(Self::new(
+            layout,
+            epoch,
+            platform::Reader::import(name, layout.source_bytes())?,
+        ))
+    }
+
     /// Explicit opt-in for a supervised, single-threaded fork fixture.
     /// Future children inherit this read-only alias until the reader is dropped.
     /// Never use or drop an inherited writer in the child.
