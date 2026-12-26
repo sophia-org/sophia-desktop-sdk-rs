@@ -2265,3 +2265,16 @@ the existing control-ring handshake when the host grants frame transactions.
 A missing discovery file leaves the negotiated frame stream on ordinary 9P.
 The experiment retains the same mapping charges, deadlines and disconnect
 rules as revision 10. Desktop releases still use their pinned contracts.
+
+## Draft application image setup, 2026-12-26
+
+Sophia 769925c1e defines Channel, Ready and Closed in the read-only
+application file `pixel-channel-v1`. Rust uses `Family::Channel` and C
+uses `PX_CHANNEL_FILE`. Both own a copy of the endpoint bytes. Use its
+explicit length. A name can fill all 64 bytes. A Channel describes fixed
+limits for one connection. It carries no running balance. The caller
+checks serial order, freshness, connection state and authority.
+
+These are draft byte codecs. The same Sophia tables exercise both
+implementations, including 541 new application channel rows. No file
+is opened by a codec. This adds no server, host admission or negotiation.
