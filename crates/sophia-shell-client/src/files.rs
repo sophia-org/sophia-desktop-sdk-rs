@@ -629,6 +629,26 @@ impl FileWire {
                 }
                 Ok(self.stage_records(records))
             }
+            Outbound::WheelResponse {
+                transaction,
+                ack,
+                step,
+            } => {
+                if !self.workspace_wheel() {
+                    return Err(ShellClientError::MissingCapability);
+                }
+                let mut records = Vec::with_capacity(2);
+                // Session refuses a step that follows its acknowledgement.
+                if let Some((transaction, step)) = step {
+                    let header = self.next_header(ShellFileKind::IndicatorStep);
+                    records.push(encode_shell_file_indicator_step(
+                        header,
+                        &ShellFileIndicatorStep { transaction, step },
+                    )?);
+                }
+                records.push(self.action_ack(transaction, ack)?);
+                Ok(self.stage_records(records))
+            }
             Outbound::CatalogCandidateGroup {
                 transaction,
                 begin,

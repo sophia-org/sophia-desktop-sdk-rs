@@ -49,6 +49,13 @@ pub(crate) enum Outbound {
         ack: ContentActionAck,
         activation: Option<(TransactionId, ShellIndicatorActivation)>,
     },
+    /// The one answer to a wheel event: the step it allows, if the bar wants
+    /// it, then the acknowledgement that ends the event.
+    WheelResponse {
+        transaction: TransactionId,
+        ack: ContentActionAck,
+        step: Option<(TransactionId, sophia_shell_protocol::ShellIndicatorStep)>,
+    },
     /// A complete revision-8 catalog candidate: Begin/Chunk*/common End.
     CatalogCandidateGroup {
         transaction: TransactionId,
@@ -83,7 +90,7 @@ impl Outbound {
             | Outbound::ImageBegin(..)
             | Outbound::IndicatorActivation(..)
             | Outbound::CatalogCandidateGroup { .. } => false,
-            Outbound::ActionResponse { .. } | Outbound::CatalogActionResponse { .. } | Outbound::CatalogActivation(..) => true,
+            Outbound::ActionResponse { .. } | Outbound::WheelResponse { .. } | Outbound::CatalogActionResponse { .. } | Outbound::CatalogActivation(..) => true,
         }
     }
 }
@@ -102,6 +109,7 @@ pub(crate) enum Inbound {
     Indicators(TransactionId, ShellIndicatorSnapshot),
     FocusedLabels(TransactionId, sophia_shell_protocol::ShellFocusedLabels),
     IndicatorOutcome(TransactionId, ShellIndicatorActivationOutcome),
+    WheelSteps(TransactionId, sophia_shell_protocol::ShellWheelSteps),
     Catalog(TransactionId, ShellPersistentCatalog),
     CatalogOutcome(TransactionId, CatalogActivationOutcome),
 }

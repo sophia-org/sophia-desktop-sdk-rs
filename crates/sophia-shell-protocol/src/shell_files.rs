@@ -13,6 +13,7 @@ mod owned_ring;
 mod payload;
 mod records;
 mod revision;
+mod workspace_wheel;
 
 pub use admission::*;
 pub use candidates::*;
@@ -28,3 +29,4 @@ pub use native_launcher::*;
 pub use owned_ring::*;
 pub use records::*;
 pub use revision::*;
+pub use workspace_wheel::*;

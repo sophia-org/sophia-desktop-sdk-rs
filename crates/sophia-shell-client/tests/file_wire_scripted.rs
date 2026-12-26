@@ -36,6 +36,8 @@ mod journal;
 mod status;
 #[path = "support/transaction_reuse.rs"]
 mod transaction_reuse;
+#[path = "support/file_wire_workspace_wheel.rs"]
+mod workspace_wheel;
 const EINVAL: u32 = 22;
 const EALREADY: u32 = 114;
 /// The first `EAGAIN` backoff the client documents (`RETRY_FIRST`): a pass
@@ -213,7 +215,7 @@ fn staged(peer: &Peer, held: &Held) -> (u64, ShellFileKind) {
         submit.candidate_bytes as usize,
         "exact length"
     );
-    let header = decode_shell_file_record(record, ShellFileClass::Candidate)
+    let header = decode_shell_file_record_at_revision(record, ShellFileClass::Candidate, 10)
         .unwrap()
         .header;
     assert_eq!(header.submission_id, submit.submission_id);
@@ -1352,7 +1354,7 @@ fn indicator_and_catalog_outcome_events_decode_to_typed_outcomes() {
 }
 
 fn kind_and_id(record: &[u8]) -> (ShellFileKind, u64) {
-    let header = decode_shell_file_record(record, ShellFileClass::Candidate)
+    let header = decode_shell_file_record_at_revision(record, ShellFileClass::Candidate, 10)
         .unwrap()
         .header;
     (header.kind, header.submission_id)

@@ -101,6 +101,7 @@ impl ShellConnection {
             | Inbound::Indicators(_, _)
             | Inbound::FocusedLabels(_, _)
             | Inbound::IndicatorOutcome(_, _)
+            | Inbound::WheelSteps(_, _)
             | Inbound::Descriptor(_)
             | Inbound::ApplicationCatalog(..) => {
                 unreachable!("position() only matches Content, Catalog and CatalogOutcome variants")

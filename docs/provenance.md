@@ -1,5 +1,13 @@
 # Provenance
 
+## Workspace wheel, 2026-12-25
+
+Signed local Sophia commit `1b18f176312a1b9d220cb56a7c43f79918af9226` supplies `spec/sophia-shell-files.md`
+and `spec/sophia-shell-files-v1.kdl`. It follows `093436f8e` below and allocates
+capability bit 21, event 59 and submission 282 for revision 10 (Sophia t040).
+Neither commit is on Sophia's master yet, so both hashes can change. See
+`spec/SHA256SUMS` for the digests.
+
 ## Focused-window labels, 2026-12-25
 
 Signed local Sophia commit `093436f8e17695f483ac08a8915eea459a3c8ba5` supplies `spec/sophia-shell-files.md`

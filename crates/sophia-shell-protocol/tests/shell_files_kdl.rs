@@ -1206,3 +1206,64 @@ fn focused_labels_body_and_rows_match_kdl() {
         );
     }
 }
+
+// ---------------------------------------------------------------------
+// t040: workspace wheel (r10, bit 21)
+// ---------------------------------------------------------------------
+
+#[test]
+fn workspace_wheel_bodies_match_kdl() {
+    let kdl = parse_kdl();
+    let (transaction, action, mut expected) = fixtures::action();
+    let value = ShellFileWheelSteps {
+        transaction: TransactionId::from_raw(transaction),
+        steps: ShellWheelSteps {
+            grant: action.grant,
+            output: action.output,
+            candidate_generation: action.candidate_generation,
+            presentation_epoch: action.presentation_epoch,
+            interaction_generation: action.interaction_generation,
+            allocation: action.allocation,
+            target_id: action.target_id,
+            target_generation: action.target_generation,
+            action_id: action.action_id,
+            event_id: action.event_id,
+            steps: -3,
+        },
+    };
+    expected.remove("kind");
+    expected.remove("reason");
+    expected.insert("steps", -3);
+    checked(
+        encode_shell_file_wheel_steps_body(&value).unwrap(),
+        find_block(&kdl.bodies, "WheelSteps"),
+        "WheelSteps",
+        &expected,
+    );
+    let value = ShellFileIndicatorStep {
+        transaction: TransactionId::from_raw(5005),
+        step: ShellIndicatorStep {
+            grant: action.grant,
+            event_id: 241,
+            snapshot_generation: 242,
+        },
+    };
+    checked(
+        encode_shell_file_indicator_step_body(&value).unwrap(),
+        find_block(&kdl.bodies, "IndicatorStep"),
+        "IndicatorStep",
+        &BTreeMap::from([
+            ("transaction", 5005),
+            (
+                "grant_connection_epoch",
+                i128::from(action.grant.connection_epoch),
+            ),
+            (
+                "grant_content_epoch",
+                i128::from(action.grant.content_grant_epoch),
+            ),
+            ("event_id", 241),
+            ("snapshot_generation", 242),
+        ]),
+    );
+}

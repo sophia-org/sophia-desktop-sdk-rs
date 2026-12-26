@@ -89,6 +89,7 @@ impl FileWire {
                 Inbound::Descriptor(value) => JournalRecord::Descriptor(value),
                 Inbound::IndicatorOutcome(tx, value) => JournalRecord::IndicatorOutcome(*tx, value),
                 Inbound::CatalogOutcome(tx, value) => JournalRecord::CatalogOutcome(*tx, value),
+                Inbound::WheelSteps(tx, value) => JournalRecord::WheelSteps(*tx, value),
                 _ => unreachable!("snapshot values are not journal events"),
             },
             Event::Submitted(..) | Event::Image(_) => unreachable!("custody events are SDK-owned"),
@@ -230,7 +231,7 @@ impl FileWire {
         let ring_record = self.image_enabled && self.event_buf.get(4..8) == Some(b"D4E1");
         let header = if ring_record {
             None
-        } else if self.image_enabled || self.revision == SHELL_FRAME_REVISION {
+        } else if self.extended_kinds() {
             Some(
                 decode_shell_file_record_at_revision(
                     &self.event_buf[..size],
@@ -302,6 +303,18 @@ impl FileWire {
             _ => return false,
         };
         self.capabilities & needed != 0
+    }
+
+    /// A bar granted the workspace wheel; no other session has it.
+    pub(super) fn workspace_wheel(&self) -> bool {
+        self.revision == 10
+            && self.capabilities & sophia_shell_protocol::SOPHIA_SHELL_CAPABILITY_WORKSPACE_WHEEL
+                != 0
+    }
+
+    /// Whether this session's records use kinds newer than revision 8.
+    pub(super) fn extended_kinds(&self) -> bool {
+        self.image_enabled || self.revision == SHELL_FRAME_REVISION || self.workspace_wheel()
     }
 
     /// Whether a later same-feed announcement is already buffered.
@@ -477,7 +490,7 @@ impl FileWire {
                 return Err(ShellClientError::MissingCapability);
             }
             ShellFileKind::Submitted => {
-                let value = if self.image_enabled || self.revision == SHELL_FRAME_REVISION {
+                let value = if self.extended_kinds() {
                     sophia_shell_protocol::shell_files::decode_shell_file_submitted_at_revision(
                         record,
                         self.revision,
@@ -535,6 +548,13 @@ impl FileWire {
             ShellFileKind::IndicatorActivationOutcome => {
                 let value = decode_shell_file_indicator_activation_outcome(record)?;
                 Event::Inbound(Inbound::IndicatorOutcome(value.transaction, value.outcome))
+            }
+            ShellFileKind::WheelSteps => {
+                if !self.workspace_wheel() {
+                    return Err(ShellClientError::MissingCapability);
+                }
+                let value = decode_shell_file_wheel_steps(record)?;
+                Event::Inbound(Inbound::WheelSteps(value.transaction, value.steps))
             }
             ShellFileKind::NativeOpening
             | ShellFileKind::NativeFocus

@@ -58,7 +58,8 @@ pub fn shell_file_class(kind: ShellFileKind) -> ShellFileClass {
         | ShellFileKind::ImageBegin
         | ShellFileKind::FrameStreamOpen
         | ShellFileKind::FrameStreamClose
-        | ShellFileKind::FrameCommit => ShellFileClass::Candidate,
+        | ShellFileKind::FrameCommit
+        | ShellFileKind::IndicatorStep => ShellFileClass::Candidate,
         ShellFileKind::Negotiated
         | ShellFileKind::Refused
         | ShellFileKind::Submitted
@@ -92,7 +93,8 @@ pub fn shell_file_class(kind: ShellFileKind) -> ShellFileClass {
         | ShellFileKind::FrameStreamOpened
         | ShellFileKind::FrameStreamClosed
         | ShellFileKind::FrameRefused
-        | ShellFileKind::FrameOutcome => ShellFileClass::Event,
+        | ShellFileKind::FrameOutcome
+        | ShellFileKind::WheelSteps => ShellFileClass::Event,
     }
 }
 
@@ -285,8 +287,13 @@ pub(super) fn kind_at_revision(
     // ObjectPublished must not acquire new vocabulary through this addition.
     // The same image lifecycle records serve r9 ISB and optional r10 DMA-BUF.
     // Negotiated source-kind admission belongs to the role owner, not the codec.
-    if revision == 10 && value == 8 {
-        return Ok(ShellFileKind::FocusedLabels);
+    if revision == 10 {
+        match value {
+            8 => return Ok(ShellFileKind::FocusedLabels),
+            59 => return Ok(ShellFileKind::WheelSteps),
+            282 => return Ok(ShellFileKind::IndicatorStep),
+            _ => {}
+        }
     }
     if revision == 13 {
         match value {
