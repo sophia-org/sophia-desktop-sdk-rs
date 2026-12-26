@@ -21,6 +21,25 @@ receives a submission receipt for a new frame demand. A complete set
 with mismatched generations can still be read again on a later pass.
 The C change is needed alongside these tests before updating the pins.
 
+## Positioned source reads, 2026-12-26
+
+| Rust | C |
+| --- | --- |
+| `SourceLayout::new`, `source_bytes`, `slot_extent` | `sophia_sm_source_bytes` with a local `sophia_sm_source_layout` |
+| `slot_offset` | `sophia_sm_slot_offset` |
+| `SourceReader::import_r10` | `sophia_sm_import_r10` |
+| `SourceReader::read_at` | `sophia_sm_read_at` |
+| `SourceError::{Invalid, BadSeals, WrongLength}` | `SOPHIA_SM_INVALID`, `SOPHIA_SM_BAD_SEALS`, `SOPHIA_SM_WRONG_LENGTH` |
+| `SourceError::{ShortRead, System, Unsupported}` | `SOPHIA_SM_SHORT_READ`, `SOPHIA_SM_SYSTEM`, `SOPHIA_SM_UNSUPPORTED` |
+
+Both imports consume the descriptor even on failure. Linux accepts the
+revision 10 shell only. A Rust owner can share a reader by reference
+or `Arc`. A C owner may share a const reader and must wait for all
+users before calling `sophia_sm_source_reader_free`. Each read uses a
+private destination. Both SDKs check the shared layout table and have
+independent admission, worker, short-read and interruption tests.
+No client-supplied source is accepted for a version 1 role.
+
 ## Experimental shared memory, 2026-12-25
 
 **This is a gap, not parity.** Both SDKs carry the same experimental storage:
