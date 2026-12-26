@@ -18,6 +18,10 @@ one step (Sophia t040). `JournalRecord` gains `WheelSteps`.
 WM clients can state what a step does in `PolicyProjectionIndicatorStep` rows with
 capability bit 27.
 
+Adds the experimental, unpublished crate `sophia-shared-memory`. Its Mach
+handoff between separately started programs on macOS has no C counterpart; see
+[API parity](parity/api.md#experimental-shared-memory-2026-12-25).
+
 Adds `sophia-lock-protocol`, the lock provider's experimental file contract
 codec (no client), and `Pipeline::write_secret` in `sophia-9p-client`, which zeroes
 every copy of a secret request it leaves behind. Both are additive.

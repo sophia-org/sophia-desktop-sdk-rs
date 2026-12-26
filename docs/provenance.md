@@ -1255,3 +1255,15 @@ paragraph now says the Session's broker runs on this contract. The schema
 lists no files and is unchanged. See `spec/SHA256SUMS` for the exact bytes.
 
 62fc87fc9bdf47dd85a809872a5c1b36a9f4fc1a77d71ba2001f953e04847e43  spec/sophia-broker-files.md
+
+## Experimental shared memory, 2026-12-25
+
+`crates/sophia-shared-memory` was written in this repository, not copied from
+Sophia. It comes from commits `379c290871bf38c8a3387c717eff04a2511a013c` through
+`4cd7aa9c14e3b06dbf7f44f30d1ee682d5abf562`. Its layout cases match the C SDK's at
+`ca2012c317480af7c388611efa7012bb8c1f028d`:
+
+c69bb1813567b7e28534ce1630421488a7e9e1a16a095123e5996354e498ebdf  crates/sophia-shared-memory/tests/layout.tsv
+
+C has no counterpart for its Mach handoff on macOS; see
+[API parity](parity/api.md#experimental-shared-memory-2026-12-25).
