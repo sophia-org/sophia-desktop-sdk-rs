@@ -1,9 +1,9 @@
 use std::ops::Deref;
 
 use super::records::{
-    CreateRefused, FrameOffer, Outcome, Presented, Released, RingClosed, RingDiscard, RingGranted,
-    RingMapped, RingReady, RingRefused, RingRequest, RingReturn, RingSource, ShellOffer,
-    SlotReleased,
+    Channel, ChannelClosed, ChannelReady, CreateRefused, FrameOffer, Outcome, Presented, Released,
+    RingClosed, RingDiscard, RingGranted, RingMapped, RingReady, RingRefused, RingRequest,
+    RingReturn, RingSource, ShellOffer, SlotReleased,
 };
 use super::{Family, PixelRingError, Result, Role, require};
 use crate::byte_cursor::Cursor;
@@ -44,7 +44,8 @@ impl<T: Body> Checked<T> {
     /// Checks a record against the rules that decoding applies for `role`.
     pub fn new(role: Role, record: T) -> Result<Self> {
         require(
-            role == Role::Application || !matches!(T::FAMILY, Family::Frames | Family::App),
+            role == Role::Application
+                || !matches!(T::FAMILY, Family::Frames | Family::App | Family::Channel),
             "role",
         )?;
         record.check(role)?;
@@ -86,7 +87,7 @@ fn px_magic(family: Family) -> Option<&'static [u8; 4]> {
         Family::Control => Some(b"PXC1"),
         Family::Source => Some(b"PXF1"),
         Family::Event => Some(b"PXE1"),
-        Family::Frames | Family::App => None,
+        Family::Frames | Family::App | Family::Channel => None,
     }
 }
 
@@ -167,4 +168,7 @@ records! {
     Frames 3 80 Released,
     Frames 4 80 Presented,
     App 3 48 CreateRefused,
+    Channel 1 160 Channel,
+    Channel 2 160 ChannelReady,
+    Channel 3 160 ChannelClosed,
 }

@@ -794,7 +794,7 @@ fn every_nonzero_field_is_verified() {
                 && match vector.family {
                     Control if vector.bytes[8] == 1 => offset == 80,
                     Control | Source | Event => offset == 40,
-                    Frames | App => false,
+                    Frames | App | Family::Channel => false,
                 }
         };
         for &(offset, width) in &vector.nonzero {
@@ -835,7 +835,7 @@ fn magic_kind_and_total_are_exact() {
             Control | Event => (8, 8, 5),
             Source => (8, 8, 1),
             Frames => (4, 2, 4),
-            App => (4, 2, 3),
+            App | Family::Channel => (4, 2, 3),
         };
         let original = u64::from(vector.bytes[offset]);
         // The last value would pass if the word were narrowed first.

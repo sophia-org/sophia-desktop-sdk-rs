@@ -103,6 +103,9 @@ fn build(role: Role, family: Family, values: &[u64]) -> Result<Record, PixelRing
         (Frames, 2 | 4) => 6,
         (Frames, 3) => 4,
         (App, 3) => 3,
+        (Family::Channel, 1) => 20,
+        (Family::Channel, 2) => 2,
+        (Family::Channel, 3) => 3,
         other => panic!("record {other:?}"),
     };
     assert_eq!(v.len(), count, "value count of {family:?} {kind}");
@@ -312,6 +315,51 @@ fn build(role: Role, family: Family, values: &[u64]) -> Result<Record, PixelRing
             };
             done(Checked::new(role, record))
         }
+        (Family::Channel, 1) => {
+            let mut endpoint = [0; 64];
+            for (chunk, word) in endpoint.chunks_exact_mut(8).zip(&v[12..]) {
+                chunk.copy_from_slice(&word.to_le_bytes());
+            }
+            done(Checked::new(
+                role,
+                Channel {
+                    serial: v[0],
+                    epochs: epochs(&v[1..]),
+                    max_slot_bytes: v[4],
+                    max_grant_bytes: v[5],
+                    max_width: narrow(v[6]),
+                    max_height: narrow(v[7]),
+                    max_slots: narrow(v[8]),
+                    hello_timeout_ms: narrow(v[9]),
+                    validation_timeout_ms: narrow(v[10]),
+                    endpoint_length: narrow(v[11]),
+                    endpoint,
+                },
+            ))
+        }
+        (Family::Channel, 2) => done(Checked::new(
+            role,
+            ChannelReady {
+                serial: v[0],
+                channel_generation: v[1],
+            },
+        )),
+        (Family::Channel, _) => done(Checked::new(
+            role,
+            ChannelClosed {
+                serial: v[0],
+                channel_generation: v[1],
+                reason: code(
+                    v[2],
+                    &[
+                        ChannelClosedReason::PeerDisconnect,
+                        ChannelClosedReason::ProtocolFault,
+                        ChannelClosedReason::HelloTimeout,
+                        ChannelClosedReason::GrantRevoked,
+                    ],
+                ),
+            },
+        )),
         (App, _) => {
             let causes = [
                 CreateRefusedCause::WindowLimit,

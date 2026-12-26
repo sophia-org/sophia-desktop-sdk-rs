@@ -1,3 +1,5 @@
+pub use channel::{Channel, ChannelClosed, ChannelClosedReason, ChannelReady};
+
 use super::layout::require_slot_generation;
 use super::wire::Body;
 use super::{Damage, PixelRingError, Result, RingGeometry, Role, require};
@@ -61,6 +63,8 @@ macro_rules! codes {
         }
     };
 }
+
+mod channel;
 
 codes! {
     /// The pixel format, fixed for the life of a ring identity.

@@ -36,6 +36,7 @@ fn records_match_the_shared_corpus() {
             "event" => Event,
             "frames" => Frames,
             "app" => App,
+            "channel" => Family::Channel,
             other => panic!("family {other}"),
         };
         let bytes = unhex(hex);
@@ -65,7 +66,7 @@ fn records_match_the_shared_corpus() {
         }
     }
     finish(mismatches);
-    assert_eq!((accepted, refused), (225, 989));
+    assert_eq!((accepted, refused), (254, 1501));
 }
 
 fn layout_mismatches(
@@ -175,4 +176,75 @@ fn a_success_with_zero_bytes_is_not_a_refusal() {
         .filter(|row| row[4] == "reject" && number(row[2]) <= u32::MAX.into())
         .count();
     assert_eq!(mismatches.len(), refused);
+}
+
+#[test]
+fn channel_encoder_requires_one_bounded_name() {
+    let mut channel = Channel {
+        serial: 1,
+        epochs: Epochs {
+            connection_epoch: 2,
+            content_grant_epoch: 3,
+            channel_generation: 4,
+        },
+        max_slot_bytes: 16,
+        max_grant_bytes: 1024,
+        max_width: 2,
+        max_height: 2,
+        max_slots: 3,
+        hello_timeout_ms: 10,
+        validation_timeout_ms: 15,
+        endpoint_length: 64,
+        endpoint: [b'x'; 64],
+    };
+    let bytes = Checked::new(Application, channel).unwrap().encode();
+    assert_eq!(bytes.len(), 160);
+    assert_eq!(&bytes[80..144], &[b'x'; 64]);
+    assert!(Checked::new(Shell, channel).is_err());
+    for n in [0, 63, 65, u32::MAX] {
+        assert!(
+            Checked::new(
+                Application,
+                Channel {
+                    endpoint_length: n,
+                    ..channel
+                }
+            )
+            .is_err()
+        );
+    }
+    for pos in 0..64 {
+        for bad in [0, b'/', b' ', 0x80] {
+            let mut changed = channel;
+            changed.endpoint[pos] = bad;
+            assert!(Checked::new(Application, changed).is_err());
+        }
+    }
+    channel.endpoint.fill(0);
+    for n in 1..=3 {
+        channel.endpoint_length = n;
+        channel.endpoint[n as usize - 1] = b'.';
+        assert_eq!(Checked::new(Application, channel).is_ok(), n == 3);
+    }
+}
+
+#[test]
+fn every_valid_channel_record_needs_all_160_bytes() {
+    let mut count = 0;
+    for [name, role_name, family, verdict, hex, _] in rows(RECORDS) {
+        if (family, verdict) != ("channel", "ok") {
+            continue;
+        }
+        let bytes = unhex(hex);
+        assert_eq!(bytes.len(), 160);
+        for end in 0..160 {
+            assert!(
+                Record::decode(role(role_name), Family::Channel, &bytes[..end]).is_err(),
+                "{name} at {end}"
+            );
+        }
+        assert!(Record::decode(Shell, Family::Channel, &bytes).is_err());
+        count += 1;
+    }
+    assert_eq!(count, 29);
 }

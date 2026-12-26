@@ -1,6 +1,7 @@
 //! **Draft.** Byte codec for the shared pixel memory contract, version 1
 //! (`docs/sophia-shared-pixel-memory.md` in the Sophia tree, ledger t444).
 //! It follows draft 3 of the t444 byte manifest (SHA-256 `edb21d46`...).
+//! Application channel records follow Sophia draft 769925c1e.
 //! Record sizes, magics and codes are not frozen. No client, server or
 //! negotiation uses this module, and shell revision 10 keeps the separate
 //! records in [`shell_files`](crate::shell_files).
@@ -21,10 +22,11 @@ mod wire;
 
 pub use layout::{Damage, FrameAdmission, PIXEL_RING_HEADER_BYTES, RingGeometry, RingLayout};
 pub use records::{
-    CreateRefused, CreateRefusedCause, Epochs, FrameOffer, NeverShownCause, Outcome, OutcomeCause,
-    OutcomeResult, PixelFormat, Presented, PresentedResult, Released, RingClosed, RingClosedReason,
-    RingDiscard, RingGranted, RingMapped, RingReady, RingRef, RingRefused, RingRefusedReason,
-    RingRequest, RingReturn, RingSource, ShellOffer, SlotReleased, SlotUse, window_target,
+    Channel, ChannelClosed, ChannelClosedReason, ChannelReady, CreateRefused, CreateRefusedCause,
+    Epochs, FrameOffer, NeverShownCause, Outcome, OutcomeCause, OutcomeResult, PixelFormat,
+    Presented, PresentedResult, Released, RingClosed, RingClosedReason, RingDiscard, RingGranted,
+    RingMapped, RingReady, RingRef, RingRefused, RingRefusedReason, RingRequest, RingReturn,
+    RingSource, ShellOffer, SlotReleased, SlotUse, window_target,
 };
 pub use wire::{Checked, Record};
 
@@ -62,6 +64,8 @@ pub enum Family {
     Frames,
     /// `SAW1` records in `app-v1`. Only the Refused record is covered here.
     App,
+    /// Session records from the application's read-only pixel-channel-v1.
+    Channel,
 }
 
 /// A refusal. It names the field or rule that failed.
