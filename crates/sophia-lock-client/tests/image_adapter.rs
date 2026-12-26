@@ -216,7 +216,10 @@ fn discovery_failures_do_not_kill_the_role_session() {
         peer::Case::Oversized,
         peer::Case::ClunkError(5),
         peer::Case::ClunkError(2),
+        peer::Case::ReadError(0),
         peer::Case::ReadError(13),
+        peer::Case::ReadError(71),
+        peer::Case::ReadError(u32::MAX),
         peer::Case::ReadError(116),
         peer::Case::ReadError(11),
     ] {

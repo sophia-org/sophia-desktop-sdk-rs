@@ -4,9 +4,17 @@
 
 The Rust and C SDKs name the same 23 wire numbers. Both preserve unlisted
 values in a 32-bit field. The policy peers use literal 11 for an idle read
-and 35 for a terminal refusal, independent of the host. The C image and
-inspection interfaces still need to separate local and remote errors
-(Sophia t256).
+and 35 for a terminal refusal, independent of the host.
+
+The namespace tests check the exact refusal on both walk and open.
+PipelineError::Remote corresponds to SOPHIA_9P_REMOTE and the wire number
+from the C openers with an error output. The lock discovery reader
+reports an oversized file as locally invalid after clunk. A real 71
+is still a remote refusal. Both failures close image discovery while
+leaving the role session usable.
+
+One difference remains under Sophia t256 and t333. C backs off on a
+discovery file refusal of 11. Rust closes image discovery on that reply.
 
 ## Experimental shared memory, 2026-12-25
 
