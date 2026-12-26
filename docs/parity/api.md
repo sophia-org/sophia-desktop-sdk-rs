@@ -13,8 +13,13 @@ reports an oversized file as locally invalid after clunk. A real 71
 is still a remote refusal. Both failures close image discovery while
 leaving the role session usable.
 
-One difference remains under Sophia t256 and t333. C backs off on a
-discovery file refusal of 11. Rust closes image discovery on that reply.
+For both shell and lock, only ENOENT on image-channel means absence.
+Wire 11 on walk, open or read of any of the three discovery files ends
+image discovery for the connection (Sophia t453). Both scripted peers
+exercise all nine cases. The shell then reads status and the lock
+receives a submission receipt for a new frame demand. A complete set
+with mismatched generations can still be read again on a later pass.
+The C change is needed alongside these tests before updating the pins.
 
 ## Experimental shared memory, 2026-12-25
 
