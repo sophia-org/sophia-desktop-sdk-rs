@@ -7,6 +7,9 @@ use Family::{App, Control, Event, Frames, Source};
 use Role::{Application, Shell};
 use sophia_shell_protocol::pixel_ring::*;
 
+#[path = "pixel_ring_shared/mod.rs"]
+mod shared;
+
 const RECORDS: &str = include_str!("fixtures/pixel-ring-d3/pixel-records.tsv");
 const LAYOUT: &str = include_str!("fixtures/pixel-ring-d3/pixel-layout.tsv");
 const ADMISSION: &str = include_str!("fixtures/pixel-ring-d3/pixel-admission.tsv");
