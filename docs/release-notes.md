@@ -15,6 +15,8 @@ bar receives with capability bit 22 (Sophia t043).
 Adds `ShellFileKind::WheelSteps` and `ShellFileKind::IndicatorStep`: a revision
 10 bar with capability bit 21 can answer wheel movement over an indicator with
 one step (Sophia t040). `JournalRecord` gains `WheelSteps`.
+WM clients can state what a step does in `PolicyProjectionIndicatorStep` rows with
+capability bit 27.
 
 Adds `sophia-lock-protocol`, the lock provider's experimental file contract
 codec (no client), and `Pipeline::write_secret` in `sophia-9p-client`, which zeroes

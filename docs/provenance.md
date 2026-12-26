@@ -1,5 +1,16 @@
 # Provenance
 
+## WM indicator steps, 2026-12-25
+
+Signed local Sophia commit `1b18f176312a1b9d220cb56a7c43f79918af9226` supplies
+`spec/sophia-wm-files.md` and `spec/sophia-wm-files-v1.kdl`. It allocates
+capability bit 27 and Projection row 65295 (Sophia t040). Signed local Sophia
+commit `d287b278c41deafe55940b515cf0ae86bdadf06f` supplies the golden row in
+`spec/golden/sophia-wm-v1.records` and the codec that
+`sophia-wm-protocol` copies. Neither commit is on
+Sophia's master yet, so both hashes can change. See `spec/SHA256SUMS` for the
+digests.
+
 ## Workspace wheel, 2026-12-25
 
 Signed local Sophia commit `1b18f176312a1b9d220cb56a7c43f79918af9226` supplies `spec/sophia-shell-files.md`
