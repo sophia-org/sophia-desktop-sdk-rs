@@ -13,7 +13,7 @@ pub enum BindError {
 
 /// The received descriptor is already closed. Do not draw until RingReady.
 pub struct PendingWriter {
-    mapped: Mapped,
+    pub(super) mapped: Mapped,
     memory: ApplicationWriter,
 }
 
@@ -58,8 +58,8 @@ impl PendingWriter {
 
 /// One exclusive source for one window. Drop on channel loss or revocation.
 pub struct Writer {
-    producer: Producer,
-    memory: ApplicationWriter,
+    pub(super) producer: Producer,
+    pub(super) memory: ApplicationWriter,
 }
 
 impl Writer {

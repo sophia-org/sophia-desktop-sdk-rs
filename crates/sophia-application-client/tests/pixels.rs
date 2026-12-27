@@ -305,6 +305,59 @@ fn v2_request() -> Request {
 }
 
 #[test]
+fn growth_counts_the_header_and_respects_the_pixel_ceiling() {
+    // Same literal cases as C. Zero means that the Configure must be refused.
+    let cases: &[(u32, u32, u32, u64, u64)] = &[
+        (1, 1, 1, 4, 4),
+        (540, 352, 120, 33_177_600, 1_044_480),
+        (540, 352, 180, 33_177_600, 2_093_056),
+        (540, 352, 120, 760_320, 760_320),
+        (540, 352, 120, 760_316, 0),
+        (1_024, 255, 120, 33_177_600, 1_044_480),
+        (1_024, 256, 120, 33_177_600, 2_093_056),
+        (1_024, 511, 120, 33_177_600, 2_093_056),
+        (1_024, 512, 120, 33_177_600, 4_190_208),
+        (1_024, 1_023, 120, 33_177_600, 4_190_208),
+        (1_024, 1_024, 120, 33_177_600, 8_384_512),
+        (1_920, 1_080, 120, 33_177_600, 8_384_512),
+        (2_560, 1_440, 120, 33_177_600, 16_773_120),
+        (3_840, 2_160, 120, 33_177_600, 33_177_600),
+        (3_841, 1, 120, 33_177_600, 0),
+        (1, 2_161, 120, 33_177_600, 0),
+        (1, 1, 0, 33_177_600, 0),
+        (u32::MAX, u32::MAX, u32::MAX, 33_177_600, 0),
+    ];
+    for &(width, height, scale, limit, capacity) in cases {
+        let config = Configure {
+            width,
+            height,
+            scale,
+            ..CONFIG
+        };
+        let mut channel = row("settings");
+        channel[40..48].copy_from_slice(&limit.to_le_bytes());
+        for (settings, slots, mut expected) in [
+            (Settings::read(&channel), 3, row("request")),
+            (
+                Settings::accept_stall_and_session_loss_v2(&channel),
+                2,
+                v2_row("request"),
+            ),
+        ] {
+            let grant = settings.unwrap().ready(&row("ready")).unwrap();
+            let request = grant.request_growth(config, 7, slots);
+            if capacity == 0 {
+                assert!(matches!(request, Err(Error::Invalid)), "{config:?}");
+                continue;
+            }
+            expected[56..64].copy_from_slice(&u64::from(slots).to_le_bytes());
+            expected[64..72].copy_from_slice(&capacity.to_le_bytes());
+            assert_eq!(request.unwrap().encode(), expected, "{config:?}");
+        }
+    }
+}
+
+#[test]
 fn caller_minimum_is_independent_of_shape() {
     use sophia_application_client::pixels::{COOPERATIVE_MINIMUM, meets_minimum};
     assert_eq!(COOPERATIVE_MINIMUM, 0);
@@ -506,4 +559,70 @@ fn v2_hello_matches_only_the_expected_application_packet() {
         }
     }
     assert_eq!((matched, different), (1, 15));
+}
+
+#[test]
+fn a_budget_refusal_allows_one_strictly_smaller_fresh_request() {
+    for version in [b'1', b'2'] {
+        for (growth, limit) in [(true, 2), (false, 3), (false, 2)] {
+            let mut input = row("settings");
+            input[64] = limit;
+            let channel = if version == b'1' {
+                Settings::read(&input)
+            } else {
+                Settings::accept_stall_and_session_loss_v2(&input)
+            }
+            .unwrap()
+            .ready(&row("ready"))
+            .unwrap();
+            let make = || {
+                if growth {
+                    channel.request_growth(CONFIG, 7, 3)
+                } else {
+                    channel.request(CONFIG, 7, 3)
+                }
+                .unwrap()
+            };
+            let mut granted = row("granted");
+            let mut source = row("source");
+            granted[7] = version;
+            source[7] = version;
+            let mut refused = [0; 120];
+            refused[..40].copy_from_slice(&granted[..40]);
+            refused[8] = 3;
+            refused[56] = 8;
+            refused[64] = 7;
+            for reason in 1..=5 {
+                refused[104] = reason;
+                for wrong in [16, 24, 32, 64] {
+                    let mut bad = refused;
+                    bad[wrong] += 1;
+                    assert!(matches!(make().retry_exact(&bad, 8), Err(Error::Stale)));
+                }
+                if reason > 2 || (!growth && limit == 2) {
+                    assert!(make().retry_exact(&refused, 8).unwrap().is_none());
+                    continue;
+                }
+                assert!(matches!(make().retry_exact(&refused, 7), Err(Error::Stale)));
+                let smaller = || make().retry_exact(&refused, 8).unwrap().unwrap();
+                let mut exact = row("request");
+                exact[7] = version;
+                exact[40] = 8;
+                exact[56] = 2;
+                assert_eq!(smaller().encode(), exact);
+                granted[64] = 8;
+                granted[56] = 8;
+                assert!(matches!(
+                    smaller().bind(&granted, &source),
+                    Err(Error::Stale)
+                ));
+                granted[56] = 9;
+                smaller().bind(&granted, &source).unwrap();
+                let mut again = refused;
+                again[56] = 9;
+                again[64] = 8;
+                assert!(smaller().retry_exact(&again, 9).unwrap().is_none());
+            }
+        }
+    }
 }

@@ -198,15 +198,18 @@ fn admit(s: &mut Script) {
     });
 }
 
-const CAP: usize = 33_177_600;
-const EXTENT: usize = CAP + 4096;
-const LENGTH: usize = EXTENT * 3;
+const CAP: usize = (1 << 20) - 4096;
+const SLOTS: u8 = if cfg!(feature = "compare-three-slots") {
+    3
+} else {
+    2
+};
 
 fn le(record: &mut [u8], at: usize, n: u64) {
     record[at..at + 8].copy_from_slice(&n.to_le_bytes());
 }
 
-fn source(channel: &Handle) -> Handle {
+fn source(channel: &Handle, id: u64, slots: u8, capacity: usize) -> Handle {
     let file = Handle::from(
         fs::memfd_create(
             "native-fixture",
@@ -214,7 +217,13 @@ fn source(channel: &Handle) -> Handle {
         )
         .unwrap(),
     );
-    fs::fallocate(&file, FallocateFlags::empty(), 0, LENGTH as u64).unwrap();
+    fs::fallocate(
+        &file,
+        FallocateFlags::empty(),
+        0,
+        slots as u64 * (capacity.next_multiple_of(4096) + 4096) as u64,
+    )
+    .unwrap();
     fs::fcntl_add_seals(&file, SealFlags::GROW | SealFlags::SHRINK).unwrap();
     let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = SendAncillaryBuffer::new(&mut storage);
@@ -222,8 +231,10 @@ fn source(channel: &Handle) -> Handle {
     assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
     let mut src = bytes("source");
     src[7] = b'2';
-    src[56] = 3;
-    le(&mut src, 64, CAP as u64);
+    le(&mut src, 40, id);
+    le(&mut src, 48, id - 6);
+    src[56] = slots;
+    le(&mut src, 64, capacity as u64);
     assert_eq!(
         net::sendmsg(
             channel,
@@ -246,6 +257,11 @@ struct Owner {
     frames: Fid,
     pending: HashMap<Fid, [u8; 2]>,
     file: Handle,
+    ring: Fid,
+    id: u64,
+    sequence: u64,
+    extent: usize,
+    first_frame: u64,
     serial: u64,
     colour: [u8; 4],
     size: (usize, usize),
@@ -325,15 +341,113 @@ impl Owner {
             );
         }
     }
+    // Cross a size boundary. The first attempt may be backpressured
+    // before admission and then refused for budget. Only the latter
+    // changes the number and geometry. Hold a late Presented across
+    // Ready, discard and the first full frame on the replacement.
+    fn grow(
+        &mut self,
+        channel: &Handle,
+        frame: u64,
+        serial: u64,
+        step: usize,
+        retry: Option<usize>,
+    ) {
+        let old = self.id;
+        let mut number = if old == 37 { 8 } else { 10 };
+        let mut req = bytes("request");
+        req[7] = b'2';
+        req[56] = SLOTS;
+        le(&mut req, 40, number);
+        le(&mut req, 64, (step - 4096) as u64);
+        if retry.is_some() {
+            self.write(self.ring, &req, Some(11));
+        }
+        self.write(self.ring, &req, None);
+        let (slots, capacity) = if let Some(exact) = retry {
+            self.sequence += 1;
+            let mut refused = bytes("granted");
+            refused[7] = b'2';
+            refused[8] = 3;
+            refused[40..].fill(0);
+            le(&mut refused, 56, self.sequence);
+            le(&mut refused, 64, number);
+            refused[104] = 1;
+            self.reply(self.ring, &refused);
+            number += 1;
+            le(&mut req, 40, number);
+            le(&mut req, 56, 2);
+            le(&mut req, 64, exact as u64);
+            self.write(self.ring, &req, None);
+            (2, exact)
+        } else {
+            (SLOTS, step - 4096)
+        };
+        let id = old + 1;
+        self.sequence += 1;
+        let mut g = bytes("granted");
+        g[7] = b'2';
+        for (off, n) in [
+            (40, id),
+            (48, id - 6),
+            (56, self.sequence),
+            (64, number),
+            (72, slots as u64),
+            (80, capacity as u64),
+            (96, 0),
+        ] {
+            le(&mut g, off, n);
+        }
+        // First source arrived before its grant. Send these after it.
+        self.reply(self.ring, &g);
+        let file = source(channel, id, slots, capacity);
+        let mut mapped = bytes("mapped");
+        mapped[7] = b'2';
+        le(&mut mapped, 40, id);
+        le(&mut mapped, 48, id - 6);
+        self.write(self.ring, &mapped, None);
+        fs::fcntl_add_seals(&file, SealFlags::FUTURE_WRITE | SealFlags::SEAL).unwrap();
+        self.sequence += 1;
+        let mut ready = bytes("ringready");
+        ready[7] = b'2';
+        le(&mut ready, 40, id);
+        le(&mut ready, 48, id - 6);
+        le(&mut ready, 56, self.sequence);
+        le(&mut ready, 64, number);
+        self.reply(self.ring, &ready);
+        mapped[8] = 5;
+        le(&mut mapped, 40, old);
+        le(&mut mapped, 48, old - 6);
+        self.write(self.ring, &mapped, None);
+        self.id = id;
+        self.extent = capacity.next_multiple_of(4096) + 4096;
+        self.file = file;
+        self.first_frame = frame;
+        self.offer(frame, serial);
+        self.sequence += 1;
+        ready[8] = 5;
+        le(&mut ready, 40, old);
+        le(&mut ready, 48, old - 6);
+        le(&mut ready, 56, self.sequence);
+        le(&mut ready, 64, 0);
+        ready[104] = 4;
+        self.reply(self.ring, &ready);
+        if retry.is_some() {
+            self.show(frame - 1);
+        }
+        self.settle(frame);
+        self.show(frame);
+    }
     fn offer_bytes(&self, frame: u64, configure: u64, size: (usize, usize)) -> Vec<u8> {
         let (width, height) = size;
-        let generation = 2 * (frame - 12);
+        let generation = 2 * (frame + 1 - self.first_frame);
         let mut offer = bytes("offer");
         le(&mut offer, 8, frame);
         le(&mut offer, 16, configure);
         for i in [24, 40] {
             le(&mut offer, i, width as u64 | (height as u64) << 32);
         }
+        le(&mut offer, 48, self.id | 1 << 32);
         le(&mut offer, 56, generation);
         offer
     }
@@ -349,18 +463,20 @@ impl Owner {
         errno: Option<u32>,
     ) {
         let (width, height) = size;
-        let generation = 2 * (frame - 12);
+        let generation = 2 * (frame + 1 - self.first_frame);
         let offer = self.offer_bytes(frame, configure, size);
         if frame == 13 {
             self.write(self.frames, &offer, Some(11));
         }
         let tag = self.request(self.frames, &offer);
         let mut word = [0; 8];
-        self.file.read_exact_at(&mut word, EXTENT as u64).unwrap();
+        self.file
+            .read_exact_at(&mut word, self.extent as u64)
+            .unwrap();
         assert_eq!(u64::from_le_bytes(word), generation);
         let mut actual = vec![0; width * height * 4];
         self.file
-            .read_exact_at(&mut actual, (EXTENT + 4096) as u64)
+            .read_exact_at(&mut actual, (self.extent + 4096) as u64)
             .unwrap();
         for (at, pixel) in actual.chunks_exact(4).enumerate() {
             assert_eq!(pixel, self.colour, "frame {frame}, pixel {at}");
@@ -379,7 +495,8 @@ impl Owner {
             if key == "accepted" {
                 le(&mut r, 16, frame);
             } else {
-                le(&mut r, 24, 2 * (frame - 12));
+                le(&mut r, 16, self.id | 1 << 32);
+                le(&mut r, 24, 2 * (frame + 1 - self.first_frame));
             }
             self.reply(self.frames, &r);
         }
@@ -395,6 +512,124 @@ impl Owner {
         self.offer(frame, configure);
         self.settle(frame);
         self.show(frame);
+    }
+    // Refusing both attempts must leave the old mapping usable. A later
+    // unanswered allocation must not keep the owner from closing the window.
+    fn refused_growth_then_close(&mut self, serial: u64, number: u64) {
+        self.event(
+            serial,
+            0,
+            Event::Configure {
+                width: 2560,
+                height: 1440,
+                scale: 120,
+            },
+        );
+        let mut req = bytes("request");
+        req[7] = b'2';
+        for (n, slots, capacity) in [
+            (number, SLOTS, (16 << 20) - 4096),
+            (number + 1, 2, 2560 * 1440 * 4),
+        ] {
+            le(&mut req, 40, n);
+            req[56] = slots;
+            le(&mut req, 64, capacity);
+            self.write(self.ring, &req, None);
+            self.sequence += 1;
+            let mut refused = bytes("granted");
+            refused[7] = b'2';
+            refused[8] = 3;
+            refused[40..].fill(0);
+            le(&mut refused, 56, self.sequence);
+            le(&mut refused, 64, n);
+            refused[104] = 2;
+            self.reply(self.ring, &refused);
+        }
+        self.event(
+            serial + 1,
+            0,
+            Event::Configure {
+                width: 540,
+                height: 352,
+                scale: 120,
+            },
+        );
+        self.size = (540, 352);
+        self.frame(25, serial + 1);
+        self.event(
+            serial + 2,
+            0,
+            Event::Configure {
+                width: 2048,
+                height: 1200,
+                scale: 120,
+            },
+        );
+        le(&mut req, 40, number + 2);
+        req[56] = SLOTS;
+        le(&mut req, 64, (16 << 20) - 4096);
+        // Delivery of Rwrite can lag submission. Then Session spends its
+        // whole 2 s validation interval waiting for memory. The old mapping
+        // must still work and reason 3 must not trigger an exact-size retry.
+        let tag = self.request(self.ring, &req);
+        thread::sleep(Duration::from_millis(1100));
+        self.complete(tag, &req, None);
+        thread::sleep(Duration::from_millis(2100));
+        self.sequence += 1;
+        let mut refused = bytes("granted");
+        refused[7] = b'2';
+        refused[8] = 3;
+        refused[40..].fill(0);
+        le(&mut refused, 56, self.sequence);
+        le(&mut refused, 64, number + 2);
+        refused[104] = 3;
+        self.reply(self.ring, &refused);
+        self.event(
+            serial + 3,
+            0,
+            Event::Configure {
+                width: 540,
+                height: 352,
+                scale: 120,
+            },
+        );
+        self.offer(26, serial + 3);
+        self.settle(26); // Hold Presented until the request hits its backoff cap.
+
+        // No place for an answer. Ten unadmitted attempts, with the same
+        // bytes each time, must reach a one-second backoff. Allow for
+        // clock rounding and the time spent writing the last refusal.
+        self.event(
+            serial + 4,
+            0,
+            Event::Configure {
+                width: 2048,
+                height: 1200,
+                scale: 120,
+            },
+        );
+        le(&mut req, 40, number + 3);
+        for _ in 0..9 {
+            self.write(self.ring, &req, Some(11));
+        }
+        let tag = self.request(self.ring, &req);
+        let start = std::time::Instant::now();
+        self.complete(tag, &req, Some(11));
+        let tag = self.request(self.ring, &req);
+        let quiet = start.elapsed();
+        assert!(quiet >= Duration::from_millis(900));
+
+        // The final Presented may free a place. Observe the wake separately
+        // so a busy scheduler cannot fail a correct implementation.
+        self.complete(tag, &req, Some(11));
+        let wake = std::time::Instant::now();
+        self.show(26);
+        let _unanswered = self.request(self.ring, &req);
+        eprintln!(
+            "retry after backoff {quiet:?}, after Presented {:?}",
+            wake.elapsed()
+        );
+        self.event(serial + 5, 0, Event::CloseRequested);
     }
     fn close(&mut self) {
         self.write(
@@ -431,7 +666,15 @@ enum Case {
     Draw,
     Escape,
     TooLarge,
+    Budget,
+    EarlyEnd,
     Logout,
+}
+
+// Allow the fixture to travel with a cross-built release binary.
+fn rust_peer() -> std::ffi::OsString {
+    std::env::var_os("SOPHIA_COLOUR_RS_PEER")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_sophia-colour-rs").into())
 }
 
 fn launched(case: Case) {
@@ -441,7 +684,7 @@ fn launched(case: Case) {
     } else {
         b"colour\nColour Rust".as_slice()
     };
-    let exe = other.unwrap_or_else(|| env!("CARGO_BIN_EXE_sophia-colour-rs").into());
+    let exe = other.unwrap_or_else(rust_peer);
     let root = std::env::temp_dir().join(format!("colour-live-{}-{case:?}", std::process::id()));
     DirBuilder::new().mode(0o700).create(&root).unwrap();
     let roles = root.join("roles");
@@ -529,6 +772,33 @@ fn launched(case: Case) {
     let label_fid = s.open("windows/00000000000000a1/label", 1);
     s.write(label_fid, label);
     let events = s.open("windows/00000000000000a1/events", 2);
+    if case == Case::EarlyEnd {
+        // Session ended the window before sending the first size. The
+        // next operation must be a read of app-v1, with no Ack or Retire.
+        s.read(
+            events,
+            &event(1, 0, Event::End { cause: 2 }).encode().unwrap(),
+        );
+        s.read(
+            app,
+            &Record {
+                serial: 2,
+                body: Body::Retired {
+                    window: WINDOW,
+                    cause: 2,
+                },
+            }
+            .encode()
+            .unwrap(),
+        );
+        let out = child.wait_with_output().unwrap();
+        let log = messages.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(out.status.success() && out.stdout.is_empty(), "{log}");
+        assert!(log.contains("close serial=1 reason=End cause=2"), "{log}");
+        assert!(log.contains("retired window=161 cause=2"), "{log}");
+        return;
+    }
     let first = event(
         11,
         0,
@@ -552,12 +822,61 @@ fn launched(case: Case) {
     let frames = s.open("windows/00000000000000a1/frames", 2);
     let mut req = bytes("request");
     req[7] = b'2';
+    req[56] = SLOTS;
     le(&mut req, 64, CAP as u64);
     s.write(ring, &req);
-    let file = source(&channel);
+    if case == Case::Budget {
+        // No handle on either pre-grant refusal. Only one retry, with the
+        // exact size, two slots and a fresh request number.
+        for number in [7, 8] {
+            if number == 8 {
+                le(&mut req, 40, number);
+                req[56] = 2;
+                le(&mut req, 64, 540 * 352 * 4);
+                s.write(ring, &req);
+            }
+            let mut refused = bytes("granted");
+            refused[7] = b'2';
+            refused[8] = 3;
+            refused[40..].fill(0);
+            le(&mut refused, 56, number + 2);
+            le(&mut refused, 64, number);
+            refused[104] = 1;
+            s.read(ring, &refused);
+        }
+        s.write(
+            app,
+            &Record {
+                serial: 0,
+                body: Body::Retire { window: WINDOW },
+            }
+            .encode()
+            .unwrap(),
+        );
+        s.read(
+            app,
+            &Record {
+                serial: 2,
+                body: Body::Retired {
+                    window: WINDOW,
+                    cause: 1,
+                },
+            }
+            .encode()
+            .unwrap(),
+        );
+        let out = child.wait_with_output().unwrap();
+        let log = messages.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert!(out.status.success() && out.stdout.is_empty(), "{log}");
+        assert!(log.contains("close reason=ring_refused"), "{log}");
+        assert!(log.contains("retired window=161 cause=1"), "{log}");
+        return;
+    }
+    let file = source(&channel, 37, SLOTS, CAP);
     let mut g = bytes("granted");
     g[7] = b'2';
-    g[72] = 3;
+    g[72] = SLOTS;
     le(&mut g, 80, CAP as u64);
     le(&mut g, 96, 0);
     s.read(ring, &g);
@@ -570,6 +889,11 @@ fn launched(case: Case) {
     s.read(ring, &ready);
 
     let mut owner = Owner {
+        ring,
+        id: 37,
+        sequence: 10,
+        extent: CAP + 4096,
+        first_frame: 13,
         file,
         colour: RED,
         role: s,
@@ -614,6 +938,7 @@ fn launched(case: Case) {
                 scale: 120,
             },
         ),
+        Case::Budget | Case::EarlyEnd => unreachable!(),
         Case::Logout => {}
         Case::Draw => {
             owner.settle(14);
@@ -656,7 +981,15 @@ fn launched(case: Case) {
                     },
                 );
                 owner.size = expected;
-                owner.frame(serial - 4, serial);
+                match serial {
+                    22 => {
+                        owner.offer(18, serial);
+                        owner.settle(18);
+                    }
+                    23 => owner.grow(&channel, 19, serial, 2 << 20, Some(812 * 527 * 4)),
+                    24 => owner.grow(&channel, 20, serial, 8 << 20, None),
+                    _ => unreachable!(),
+                }
             }
             owner.event(
                 25,
@@ -688,7 +1021,7 @@ fn launched(case: Case) {
             owner.check_offer(23, 27, (780, 500), Some(116));
             owner.size = (860, 500);
             owner.frame(24, 28);
-            owner.event(29, 0, Event::CloseRequested);
+            owner.refused_growth_then_close(29, 11);
         }
     }
     if case != Case::Logout {
@@ -740,10 +1073,17 @@ fn launched(case: Case) {
 }
 
 #[test]
-#[ignore = "explicit launch fixture with a fully backed three-slot Linux source"]
+#[ignore = "explicit launch fixture with fully backed Linux sources"]
 fn native_colour() {
     check_launch(std::env::var_os("SOPHIA_COLOUR_PEER"));
-    for case in [Case::Draw, Case::Escape, Case::TooLarge, Case::Logout] {
+    for case in [
+        Case::Draw,
+        Case::Escape,
+        Case::TooLarge,
+        Case::Budget,
+        Case::Logout,
+        Case::EarlyEnd,
+    ] {
         eprintln!("case {case:?}");
         launched(case);
     }
@@ -755,9 +1095,7 @@ fn requires_an_inherited_socket_above_stdio() {
 }
 
 fn check_launch(other: Option<std::ffi::OsString>) {
-    let exe = other
-        .clone()
-        .unwrap_or_else(|| env!("CARGO_BIN_EXE_sophia-colour-rs").into());
+    let exe = other.clone().unwrap_or_else(rust_peer);
     for value in [
         None,
         Some("0"),

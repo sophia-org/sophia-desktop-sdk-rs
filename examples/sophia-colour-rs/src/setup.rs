@@ -106,7 +106,7 @@ impl RoleFiles {
         Ok(self.record(File::Main)?.body)
     }
 
-    fn create(&mut self) -> Result<Configure> {
+    fn create(&mut self) -> Result<Option<Configure>> {
         let reply = self.request_window()?;
         let Body::Created { request: 1, window } = reply else {
             return Err(format!("Create: {reply:?}").into());
@@ -120,6 +120,19 @@ impl RoleFiles {
         let events = File::Events(window);
         self.open(events)?;
         let first = self.record(events)?;
+        if let Body::Event {
+            event: Event::End { cause },
+            ..
+        } = first.body
+        {
+            event!(
+                "COLOUR close serial={} reason=End cause={cause}",
+                first.serial
+            );
+            self.deadline = Instant::now() + Duration::from_secs(5);
+            self.read_retired(window, Some(cause))?;
+            return Ok(None);
+        }
         let Body::Event {
             event:
                 Event::Configure {
@@ -135,30 +148,39 @@ impl RoleFiles {
         let serial = first.serial;
         self.client.ack(window, serial).map_err(|_| "Ack failed")?;
         self.expect(events, ResultData::Written)?;
-        Ok(Configure {
+        Ok(Some(Configure {
             window,
             serial,
             width,
             height,
             scale,
-        })
+        }))
     }
 
     fn retire(&mut self, window: u64) -> Result<()> {
         self.client.retire(window).map_err(|_| "Retire failed")?;
         self.expect(File::Main, ResultData::Written)?;
+        self.read_retired(window, None)
+    }
+
+    fn read_retired(&mut self, window: u64, expected: Option<u32>) -> Result<()> {
         match self.record(File::Main)?.body {
-            Body::Retired { window: id, cause } if id == window => {
+            Body::Retired { window: id, cause }
+                if id == window && expected.is_none_or(|e| e == cause) =>
+            {
                 event!("COLOUR retired window={id} cause={cause}");
                 Ok(())
             }
-            _ => Err("expected Retired".into()),
+            _ => Err("expected matching Retired".into()),
         }
     }
 }
 
 // Never reset the ring's deadline when switching from one channel to the other.
-fn receive_source(channel: &OwnedFd, deadline: Instant) -> Result<([u8; 72], SessionSource)> {
+pub(super) fn receive_source(
+    channel: &OwnedFd,
+    deadline: Instant,
+) -> Result<([u8; 72], SessionSource)> {
     let mut fds = [PollFd::new(channel, PollFlags::IN)];
     let until = Timespec::try_from(remaining(deadline)?)?;
     if poll(&mut fds, Some(&until))? != 1 || fds[0].revents() != PollFlags::IN {
@@ -197,6 +219,12 @@ fn receive_source(channel: &OwnedFd, deadline: Instant) -> Result<([u8; 72], Ses
     Ok((packet, source))
 }
 
+pub(super) const SLOTS: u32 = if cfg!(feature = "compare-three-slots") {
+    3
+} else {
+    2
+};
+
 pub(super) struct Active {
     pub files: RoleFiles,
     pub window: u64,
@@ -224,7 +252,6 @@ pub(super) fn prepare(
     let validation = Duration::from_millis(c.validation_timeout_ms.into());
     files.deadline = stop.min(Instant::now() + Duration::from_millis(c.hello_timeout_ms.into()));
     let channel = names.image_channel(sophia_application_client::PATH, endpoint)?;
-    let capacity = c.max_slot_bytes;
     let hello = settings.hello();
     if net::send(&channel, &hello, SendFlags::NOSIGNAL | SendFlags::DONTWAIT)? != hello.len() {
         return Err("incomplete Hello".into());
@@ -234,10 +261,12 @@ pub(super) fn prepare(
         .map_err(|_| "channel not ready")?;
     files.deadline = stop;
 
-    let config = files.create()?;
+    let Some(config) = files.create()? else {
+        return Ok(None);
+    };
     log_configure(config);
     let window = config.window;
-    let Ok(request) = grant.request_max(config, 7, 3) else {
+    let Ok(mut request) = grant.request_growth(config, 7, SLOTS) else {
         event!("COLOUR close reason=outside_grant");
         files.retire(window)?;
         return Ok(None);
@@ -246,12 +275,44 @@ pub(super) fn prepare(
     let frames = File::Frames(window);
     files.open(ring)?;
     files.open(frames)?;
-    event!("COLOUR request slots=3 capacity={capacity}");
     let started = Instant::now();
-    files.deadline = stop.min(started + validation);
-    files.send(ring, &request.encode())?;
-    // A source delivered first stays queued. A refused request owes no fd.
-    let granted = files.pixel(ring)?;
+    let granted = loop {
+        let geometry = request.geometry();
+        {
+            event!(
+                "COLOUR request slots={} capacity={} timeout_ms={}",
+                geometry.slots,
+                geometry.capacity,
+                validation.as_millis()
+            );
+        }
+        files.deadline = stop;
+        files.send(ring, &request.encode())?;
+        files.deadline = stop.min(Instant::now() + grant.ring_reply_timeout());
+        let reply = files.pixel(ring)?;
+        if matches!(
+            v2::Record::decode(Role::Application, Family::Event, &reply),
+            Ok(v2::Record::RingRefused(_))
+        ) {
+            match request
+                .retry_exact(&reply, 8)
+                .map_err(|_| "invalid initial refusal")?
+            {
+                Some(q) => {
+                    request = q;
+                    continue;
+                }
+                None => {
+                    event!("COLOUR close reason=ring_refused");
+                    files.deadline = stop;
+                    files.retire(window)?;
+                    return Ok(None);
+                }
+            }
+        }
+        break reply;
+    };
+    let capacity = request.geometry().capacity;
     if !matches!(
         v2::Record::decode(Role::Application, Family::Event, &granted),
         Ok(v2::Record::RingGranted(_))
