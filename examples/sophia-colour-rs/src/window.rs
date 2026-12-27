@@ -13,7 +13,7 @@ use sophia_application_client::{
     protocol::{Body, Event, Record},
 };
 use sophia_namespace_client::Namespace;
-use sophia_shell_protocol::pixel_ring::{Damage, PresentedResult};
+use sophia_shell_protocol::pixel_ring::{Damage, OutcomeResult, PresentedResult};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -35,6 +35,7 @@ pub(super) fn run(client: Client, names: &Namespace) -> Result<()> {
     let mut state = WindowLoop {
         growth: Growth::new(&active.writer, &active.grant, SLOTS).map_err(|_| "growth setup")?,
         refused: None,
+        answered: None,
         configured: active.initial.serial,
         painted: None,
         latest: active.initial,
@@ -64,6 +65,7 @@ struct Submission {
 struct WindowLoop {
     growth: Growth,
     refused: Option<u64>,
+    answered: Option<u8>,
     active: Active,
     controls: Controls,
     latest: Configure,
@@ -90,11 +92,21 @@ impl WindowLoop {
             return Ok(());
         }
         let config = loop {
-            let Some((config, _)) = self.redraws.front() else {
+            let Some((config, colour)) = self.redraws.front() else {
                 return Ok(());
             };
             let next = *config;
             if self.refused == Some(next.serial) {
+                // Drop a size-only redraw, but keep input that changed the
+                // picture. Draw it on the last answered Configure.
+                if self.answered.is_some_and(|old| old != colour.index()) {
+                    self.active
+                        .writer
+                        .resume_answered()
+                        .map_err(|e| format!("resume: {e:?}"))?;
+                    self.configured = self.active.writer.configure_serial();
+                    break None;
+                }
                 self.redraws.pop_front();
                 continue;
             }
@@ -112,11 +124,11 @@ impl WindowLoop {
                 }
                 return Ok(());
             }
-            break next;
+            break Some(next);
         };
         let (_, colour) = self.redraws.pop_front().ok_or("missing redraw")?;
         let writer = &mut self.active.writer;
-        if self.configured != config.serial {
+        if let Some(config) = config.filter(|c| self.configured != c.serial) {
             writer
                 .reconfigure(config)
                 .map_err(|e| format!("resize: {e:?}"))?;
@@ -147,7 +159,7 @@ impl WindowLoop {
         self.painted = Some((frame, colour.index()));
         event!(
             "COLOUR frame frame={frame} configure={} width={} height={} colour={}",
-            config.serial,
+            self.configured,
             offer.width,
             offer.height,
             colour.index()
@@ -181,6 +193,10 @@ impl WindowLoop {
         }
         match r {
             Receipt::Outcome(frame, result) => {
+                // Only one offer can await its Outcome on this writer.
+                if result == OutcomeResult::Accepted {
+                    self.answered = self.painted.map(|(_, image)| image);
+                }
                 event!("COLOUR outcome frame={frame} result={result:?}")
             }
             Receipt::Released(source) => event!(

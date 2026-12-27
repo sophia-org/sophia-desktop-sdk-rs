@@ -613,9 +613,11 @@ fn resize_keeps_the_release_and_limits_the_draw_slice() {
         assert_eq!(p.reconfigure(bad), Err(Error::Invalid));
     }
     assert_eq!(p.dimensions(), (540, 352));
+    assert_eq!(p.resume_answered(), Err(Error::Stale));
     p.reconfigure(larger).unwrap();
     assert!(!p.free(1));
     p.receipt(&row("accepted")).unwrap();
+    assert_eq!(p.resume_answered(), Err(Error::Busy));
     assert_eq!(p.not_admitted(1, 13), Err(Error::Stale));
     p.receipt(&row("released")).unwrap();
     let offer = p
@@ -657,6 +659,34 @@ fn resize_keeps_the_release_and_limits_the_draw_slice() {
         )
         .unwrap();
     assert_eq!(next.source.generation, 6);
+
+    // Acceptance arrived after reconfigure. Recovery selects the accepted
+    // slot's geometry, without restoring its old bytes or generation.
+    p.not_admitted(1, 15).unwrap();
+    p.resume_answered().unwrap();
+    assert_eq!(p.patch_base(1), None);
+    assert_eq!(p.reconfigure(larger), Err(Error::Stale));
+    let back = p
+        .draw(
+            1,
+            16,
+            SlotView {
+                offset: STRIDE,
+                word: &word,
+                pixels: &mut bytes,
+            },
+            |pixels| pixels.len() == size,
+        )
+        .unwrap();
+    assert_eq!(
+        (
+            back.configure,
+            back.width,
+            back.height,
+            back.source.generation
+        ),
+        (11, 540, 352, 8)
+    );
 }
 
 #[test]

@@ -79,6 +79,13 @@ budget refusal allows one smaller request with a new number. If both
 requests fail, the client keeps the previous mapping and picture. With
 no earlier ring it retires the window.
 
+Input can still change the picture after a refusal. The example waits
+for outstanding releases and calls `resume_answered` to draw at the
+last size Session accepted. A pending presentation still belongs to its
+original frame. If an intervening draw overwrote the slot, repaint the full
+image. The spent generation stays spent. If no size has been accepted,
+wait for the next Configure. A refusal alone causes no redraw.
+
 The Rust example drives `Growth` alongside input and frame replies.
 It waits for the last release before replacing the writer. On Ready it
 discards the old ring and fills the whole new image. A late Presented

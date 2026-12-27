@@ -657,18 +657,101 @@ impl Owner {
             self.show(frame);
             self.show(frame + 1);
         }
+        self.recovery_and_close(serial + 12, number + 4, req, refused);
+    }
+
+    fn recovery_and_close(
+        &mut self,
+        serial: u64,
+        number: u64,
+        mut req: Vec<u8>,
+        mut refused: Vec<u8>,
+    ) {
+        let large = Event::Configure {
+            width: 2048,
+            height: 1200,
+            scale: 120,
+        };
+        let key = |code, down| {
+            Event::Input(Input::Key {
+                code,
+                down,
+                modifiers: 0,
+                repeat: false,
+            })
+        };
+        self.event(serial + 1, 7, key(57, false));
+        let mut refuse = |owner: &mut Self, request| {
+            owner.sequence += 1;
+            le(&mut refused, 56, owner.sequence);
+            le(&mut refused, 64, request);
+            owner.reply(owner.ring, &refused);
+        };
+        self.event(serial + 2, 0, large);
+        le(&mut req, 40, number);
+        // A new size waits for storage. Input arrives both before and
+        // after refusal. Neither update may disappear with the resize.
+        self.write(self.ring, &req, None);
+        self.event(serial + 3, 7, key(14, true));
+        self.colour = BLUE;
+        refuse(self, number);
+        let old = self.size;
+        self.check_offer(35, serial, old, None);
+        self.event(serial + 4, 7, key(14, false));
+        self.event(serial + 5, 7, key(57, true));
+        self.colour = GREEN;
+        // Withhold the release until a newer, fitting size has been
+        // acknowledged. Only the last picture answers this new size.
         self.event(
-            serial + 13,
+            serial + 6,
             0,
             Event::Configure {
-                width: 2048,
-                height: 1200,
+                width: 540,
+                height: 352,
                 scale: 120,
             },
         );
-        le(&mut req, 40, number + 4);
+        self.settle(35);
+        self.show(35);
+        self.check_offer(36, serial, old, None);
+        self.settle(36);
+        self.show(36);
+        self.size = (540, 352);
+        self.frame(37, serial + 6);
+        self.event(serial + 7, 0, large);
+        le(&mut req, 40, number + 1);
+        self.write(self.ring, &req, None);
+        refuse(self, number + 1);
+
+        // The refused size is the oldest unanswered one. A second,
+        // fitting Configure retires before its offer reaches Session.
+        self.event(
+            serial + 8,
+            0,
+            Event::Configure {
+                width: 580,
+                height: 352,
+                scale: 120,
+            },
+        );
+        let stale = self.offer_bytes(38, serial + 8, (580, 352));
+        let tag = self.request(self.frames, &stale);
+        self.event(serial + 9, 0, large);
+        self.complete(tag, &stale, Some(116));
+        le(&mut req, 40, number + 2);
+        self.write(self.ring, &req, None);
+        self.event(serial + 10, 7, key(14, true));
+        self.colour = BLUE;
+        refuse(self, number + 2);
+        // The last accepted size survived both refusals. The stale draw
+        // spent a generation and overwrote the slot, so repaint it all.
+        self.check_offer(39, serial + 6, self.size, None);
+        self.settle(39);
+        self.show(39);
+        self.event(serial + 11, 0, large);
+        le(&mut req, 40, number + 3);
         let _unanswered = self.request(self.ring, &req);
-        self.event(serial + 14, 0, Event::CloseRequested);
+        self.event(serial + 12, 0, Event::CloseRequested);
     }
     fn close(&mut self) {
         self.write(

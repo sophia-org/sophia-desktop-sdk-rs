@@ -67,6 +67,10 @@ impl Writer {
     pub fn reconfigure(&mut self, config: super::Configure) -> Result<(), Error> {
         self.producer.reconfigure(config)
     }
+    /// See [Producer::resume_answered]. Read dimensions again afterwards.
+    pub fn resume_answered(&mut self) -> Result<(), Error> {
+        self.producer.resume_answered()
+    }
     /// Only for a definitive rejection. See [Producer::not_admitted].
     pub fn not_admitted(&mut self, slot: u32, frame: u64) -> Result<(), Error> {
         self.producer.not_admitted(slot, frame)

@@ -405,7 +405,8 @@ impl Mapped {
             pending: [None; 6],
             last_frame: 0,
             last_serial: 0,
-            configure_accepted: false,
+            answered: None,
+            configure_floor: 0,
             patch_slot: None,
         })
     }
@@ -415,6 +416,7 @@ impl Mapped {
 struct Slot {
     generation: u64,
     configure: u64,
+    dimensions: (u32, u32),
     frame: Option<u64>,
     outcome: Option<OutcomeResult>,
 }
@@ -437,7 +439,8 @@ pub struct Producer {
     pending: [Option<u64>; 6],
     last_frame: u64,
     last_serial: u64,
-    configure_accepted: bool,
+    answered: Option<(u64, (u32, u32))>,
+    configure_floor: u64,
     patch_slot: Option<u32>,
 }
 
@@ -475,15 +478,35 @@ impl Producer {
             return Err(Error::Stale);
         }
         let r = &mut self.ring.request;
-        if config.window != r.window || config.serial <= r.configure {
+        if config.window != r.window || config.serial <= r.configure.max(self.configure_floor) {
             return Err(Error::Stale);
         }
         let (width, height, _) = config.checked_size(r.bounds, r.expected.capacity)?;
         r.configure = config.serial;
-        self.configure_accepted = false;
         self.patch_slot = None;
         r.width = width;
         r.height = height;
+        Ok(())
+    }
+
+    /// Resume the last accepted size known to this ring. Drain all releases
+    /// first. This never revives a skipped Configure or a damaged slot.
+    pub fn resume_answered(&mut self) -> Result<()> {
+        let (serial, (width, height)) = self.answered.ok_or(Error::Stale)?;
+        if self.phase != Phase::Ready {
+            return Err(Error::Stale);
+        }
+        if self.slots.iter().any(|s| s.frame.is_some()) {
+            return Err(Error::Busy);
+        }
+        let r = &mut self.ring.request;
+        if r.configure != serial {
+            self.configure_floor = r.configure;
+            r.configure = serial;
+            r.width = width;
+            r.height = height;
+            self.patch_slot = None;
+        }
         Ok(())
     }
 
@@ -561,7 +584,7 @@ impl Producer {
             width,
             height,
             damage,
-            first_after_configure: !self.configure_accepted,
+            first_after_configure: self.answered.map(|v| v.0) != Some(self.ring.request.configure),
             previous_generation: state.generation,
             offered_generation: generation,
         }
@@ -594,6 +617,7 @@ impl Producer {
         }
         view.word.store(generation.to_le(), Ordering::Release);
         state.configure = self.ring.request.configure;
+        state.dimensions = (width, height);
         state.frame = Some(frame);
         self.last_frame = frame;
         Ok(offer)
@@ -610,10 +634,8 @@ impl Producer {
                     .find(|s| s.frame == Some(o.frame) && s.outcome.is_none())
                     .ok_or(Error::Stale)?;
                 slot.outcome = Some(o.result);
-                if o.result == OutcomeResult::Accepted
-                    && slot.configure == self.ring.request.configure
-                {
-                    self.configure_accepted = true;
+                if o.result == OutcomeResult::Accepted {
+                    self.answered = Some((slot.configure, slot.dimensions));
                 }
                 (o.serial, Receipt::Outcome(o.frame, o.result))
             }

@@ -121,7 +121,7 @@ impl Growth {
         }
         if writer.fits(config)
             || config.window != self.window
-            || config.serial <= writer.configure_serial()
+            || config.serial <= writer.configure_serial().max(p.configure_floor)
             || grant.0.epochs != p.ring.grant.epochs
             || grant.1 != Version::AcceptStallAndSessionLossV2
         {
@@ -265,6 +265,9 @@ impl Growth {
                 p.replace_by(&mut next.producer)?;
                 // No old slot is in flight. Presented carries only a frame
                 // number. Keep those window obligations across the switch.
+                // All old offers settled. The answered image fits this
+                // larger ring, but none of its slots holds that image yet.
+                next.producer.answered = p.answered;
                 next.producer.pending = p.pending;
                 *writer = next;
                 self.deadline = None;
