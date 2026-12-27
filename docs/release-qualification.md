@@ -79,6 +79,32 @@ budget refusal allows one smaller request with a new number. If both
 requests fail, the client keeps the previous mapping and picture. With
 no earlier ring it retires the window.
 
+
+Session can close a window while the client opens its files. A walk
+that reaches only `windows/`, a stale open, or a stale label write
+makes the client wait up to five seconds for that window's `Retired`
+on `app-v1`. The client sends no new ring request. A walk that reaches
+the window but misses the file is an error. A partial walk creates no
+new fid to close.
+
+If the first size does not fit the grant or the first ring is refused,
+the client asks Session to retire the window. Policy may have closed
+it first. Whether Retire succeeds or answers `ENOENT`, the client reads
+`app-v1` once and requires `Retired` for that window. The write and
+read share a five-second deadline. Other write errors fail immediately.
+
+A late `RingMapped` can get `ESTALE` while the window is still open.
+The client reads the ring file once. A matching `RingRefused` leaves
+the old ring usable. If this was the first ring, the client reports
+the refusal and retires the window. A reply for a different ring or
+a `RingReady` after this error fails the run.
+
+If that read returns `ESTALE`, the client waits up to five seconds
+for the matching `Retired`. A wrong window or a timeout is an error.
+In the window loop, logout may close the 9P stream or image socket
+during this wait. The client reports a disconnect and exits with
+status 0 in either case. A disconnect does not count as `Retired`.
+
 Input can still change the picture after a refusal. The example waits
 for outstanding releases and calls `resume_answered` to draw at the
 last size Session accepted. A pending presentation still belongs to its

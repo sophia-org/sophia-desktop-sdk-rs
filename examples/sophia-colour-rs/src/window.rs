@@ -230,9 +230,7 @@ impl WindowLoop {
         let action = match event {
             Event::End { cause } => {
                 event!("COLOUR close serial={serial} reason=End cause={cause}");
-                self.closing = Some(Instant::now() + CLOSE_LIMIT);
-                self.retiring = true;
-                return self.read(File::Main);
+                return self.await_retired();
             }
             Event::Configure {
                 width,
@@ -310,6 +308,18 @@ impl WindowLoop {
         }
     }
 
+    // The owner can end the window while a pixel read or an Ack is pending.
+    // ESTALE may beat End. Require Retired for this window on app-v1, once.
+    fn await_retired(&mut self) -> Result<()> {
+        if !self.retiring {
+            self.closing
+                .get_or_insert_with(|| Instant::now() + CLOSE_LIMIT);
+            self.retiring = true;
+            self.read(File::Main)?;
+        }
+        Ok(())
+    }
+
     fn reply(&mut self, file: File, result: ResultData) -> Result<bool> {
         let id = self.active.window;
         match (file, result) {
@@ -324,6 +334,16 @@ impl WindowLoop {
                 return Ok(true);
             }
             (File::Main, ResultData::Written) if self.retiring => self.read(File::Main)?,
+            (File::Main, ResultData::Refused(Operation::Write, errno))
+                if self.retiring && errno.0 == 2 =>
+            {
+                // Policy retirement won the race with our Retire.
+                self.read(File::Main)?;
+            }
+            (File::Events(_), ResultData::Refused(Operation::Write, errno)) if errno.0 == 116 => {
+                self.await_retired()?;
+            }
+            (File::Events(_), ResultData::Written) if self.retiring => {}
             (File::Events(_), ResultData::Record(event)) => self.event(event)?,
             (File::Events(_), ResultData::Written) if self.closing.is_some() => {
                 self.active
@@ -338,16 +358,17 @@ impl WindowLoop {
             // producer work while waiting for the terminal app-v1 record.
             (File::PixelRing(_), _) if self.closing.is_some() => {}
             (File::PixelRing(_), reply) => {
-                match self
-                    .growth
-                    .reply(
-                        &mut self.active.files.client,
-                        &mut self.active.writer,
-                        reply,
-                    )
-                    .map_err(|e| format!("ring reply: {e:?}"))?
-                {
-                    Change::Ready => {
+                // Growth handles an already discarded ring locally.
+                let stale = matches!(&reply, ResultData::Refused(_, e) if e.0 == 116);
+                let change = self.growth.reply(
+                    &mut self.active.files.client,
+                    &mut self.active.writer,
+                    reply,
+                );
+                match change {
+                    Err(_) if stale => self.await_retired()?,
+                    Err(e) => return Err(format!("ring reply: {e:?}").into()),
+                    Ok(Change::Ready) => {
                         self.configured = self.active.writer.configure_serial();
                         event!(
                             "COLOUR ring configure={} capacity={}",
@@ -355,17 +376,20 @@ impl WindowLoop {
                             self.active.writer.capacity()
                         );
                     }
-                    Change::Refused => {
+                    Ok(Change::Refused) => {
                         let Some((config, _)) = self.redraws.front() else {
                             return Err("missing refused size".into());
                         };
                         self.refused = Some(config.serial);
                         event!("COLOUR growth refused configure={}", self.refused.unwrap());
                     }
-                    _ => {}
+                    Ok(_) => {}
                 }
             }
             (File::Frames(_), _) if self.closing.is_some() => {}
+            (File::Frames(_), ResultData::Refused(Operation::Read, errno)) if errno.0 == 116 => {
+                self.await_retired()?;
+            }
             (File::Frames(_), ResultData::Written) => {
                 self.submission.take().ok_or("unexpected frame write")?;
             }
@@ -380,7 +404,8 @@ impl WindowLoop {
                 // A later Configure can retire an unanswered intermediate size.
                 let frame = self.next - 1;
                 if self.configured >= self.latest.serial {
-                    return Err("current ring or Configure is stale".into());
+                    self.await_retired()?;
+                    return Ok(false);
                 }
                 self.submission.take().ok_or("unexpected frame refusal")?;
                 self.active

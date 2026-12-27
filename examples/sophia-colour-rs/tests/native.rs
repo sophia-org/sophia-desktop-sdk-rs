@@ -790,6 +790,10 @@ enum Case {
     TooLarge,
     Budget,
     EarlyEnd,
+    StaleRead,
+    WrongWindow,
+    StreamLostDuringRetirement,
+    ChannelLostDuringRetirement,
     Logout,
 }
 
@@ -1035,6 +1039,74 @@ fn launched(case: Case) {
         })
     };
     owner.offer(13, 11);
+    let logout = matches!(
+        case,
+        Case::StreamLostDuringRetirement | Case::ChannelLostDuringRetirement
+    );
+    if logout || matches!(case, Case::StaleRead | Case::WrongWindow) {
+        // A pending frames read becomes stale before End arrives on events.
+        // Expect one app-v1 read and no Ack or Retire for an ended window.
+        while !owner.pending.contains_key(&frames) || !owner.pending.contains_key(&events) {
+            owner.receive(true);
+        }
+        let tag = owner.pending.remove(&frames).unwrap();
+        owner.respond(tag, 7, &116u32.to_le_bytes());
+        while !owner.pending.contains_key(&app) {
+            owner.receive(true);
+        }
+        let wrong = case == Case::WrongWindow;
+        // Logout can take away either channel before Retired arrives.
+        match case {
+            Case::StreamLostDuringRetirement => drop(owner),
+            Case::ChannelLostDuringRetirement => drop(channel),
+            _ => {
+                owner.reply(
+                    events,
+                    &event(12, 0, Event::End { cause: 2 }).encode().unwrap(),
+                );
+                owner.reply(
+                    app,
+                    &Record {
+                        serial: 2,
+                        body: Body::Retired {
+                            window: if wrong { WINDOW + 1 } else { WINDOW },
+                            cause: 2,
+                        },
+                    }
+                    .encode()
+                    .unwrap(),
+                );
+            }
+        }
+        let deadline = std::time::Instant::now() + WAIT;
+        while child.try_wait().unwrap().is_none() {
+            if std::time::Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("waiting for {case:?}");
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        let out = child.wait_with_output().unwrap();
+        let log = messages.join().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(out.status.code(), Some(i32::from(wrong)), "{log}");
+        assert!(
+            out.stdout.is_empty()
+                && log.contains(if logout {
+                    "disconnected"
+                } else {
+                    "reason=End cause=2"
+                }),
+            "{log}"
+        );
+        assert_eq!(
+            log.matches("retired window=").count(),
+            usize::from(!wrong && !logout),
+            "{log}"
+        );
+        return;
+    }
     owner.settle(13);
     owner.event(
         12,
@@ -1060,7 +1132,12 @@ fn launched(case: Case) {
                 scale: 120,
             },
         ),
-        Case::Budget | Case::EarlyEnd => unreachable!(),
+        Case::Budget
+        | Case::EarlyEnd
+        | Case::StaleRead
+        | Case::WrongWindow
+        | Case::StreamLostDuringRetirement
+        | Case::ChannelLostDuringRetirement => unreachable!(),
         Case::Logout => {}
         Case::Draw => {
             owner.settle(14);
@@ -1205,6 +1282,10 @@ fn native_colour() {
         Case::Budget,
         Case::Logout,
         Case::EarlyEnd,
+        Case::StaleRead,
+        Case::WrongWindow,
+        Case::StreamLostDuringRetirement,
+        Case::ChannelLostDuringRetirement,
     ] {
         eprintln!("case {case:?}");
         launched(case);

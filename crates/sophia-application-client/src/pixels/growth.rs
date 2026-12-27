@@ -10,6 +10,7 @@ enum Step {
     Request(Request),
     Source(Request, Vec<u8>),
     Mapped(PendingWriter),
+    RefusalOnly(PendingWriter),
     Closing(RingRef),
 }
 
@@ -202,12 +203,22 @@ impl Growth {
                 self.backoff = (self.backoff * 2).min(limit);
                 return Ok(Change::Waiting);
             }
-            ResultData::Refused(Operation::Write, e)
-                if e.0 == 116 && matches!(self.step, Some(Step::Closing(_))) =>
-            {
-                self.done();
-                return Ok(Change::Closed);
-            }
+            ResultData::Refused(Operation::Write, e) if e.0 == 116 => match self.step.take() {
+                Some(Step::Mapped(pending)) => {
+                    // Session can refuse an expired grant before RingMapped arrives.
+                    // Keep the original deadline and accept only its queued refusal.
+                    self.step = Some(Step::RefusalOnly(pending));
+                    client
+                        .read(File::PixelRing(self.window))
+                        .map_err(|_| Error::Invalid)?;
+                    return Ok(Change::Waiting);
+                }
+                Some(Step::Closing(_)) => {
+                    self.done();
+                    return Ok(Change::Closed);
+                }
+                _ => return Err(Error::Invalid),
+            },
             ResultData::Pixel(data) => data,
             _ => return Err(Error::Invalid),
         };
@@ -237,7 +248,10 @@ impl Growth {
                     Ok(Change::Refused)
                 }
             }
-            (Some(Step::Mapped(pending)), v2::Record::RingRefused(r)) => {
+            (
+                Some(Step::Mapped(pending) | Step::RefusalOnly(pending)),
+                v2::Record::RingRefused(r),
+            ) => {
                 let old = pending.mapped.0.grant;
                 if r.ring != Some(old.ring)
                     || r.request != old.request
