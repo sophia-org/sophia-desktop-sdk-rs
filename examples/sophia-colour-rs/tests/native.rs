@@ -624,12 +624,51 @@ impl Owner {
         self.complete(tag, &req, Some(11));
         let wake = std::time::Instant::now();
         self.show(26);
-        let _unanswered = self.request(self.ring, &req);
+        self.write(self.ring, &req, None);
         eprintln!(
             "retry after backoff {quiet:?}, after Presented {:?}",
             wake.elapsed()
         );
-        self.event(serial + 5, 0, Event::CloseRequested);
+        self.sequence += 1;
+        le(&mut refused, 56, self.sequence);
+        le(&mut refused, 64, number + 3);
+        self.reply(self.ring, &refused);
+
+        // Delay presentation across a second accepted Configure, then
+        // drain in order. Reusing a released slot must never turn a late
+        // Presented into a release of the current generation.
+        for i in 0..4 {
+            let frame = 27 + 2 * i;
+            for (step, width) in [(0, 540), (1, 600)] {
+                let configure = serial + 5 + 2 * i + step;
+                self.event(
+                    configure,
+                    0,
+                    Event::Configure {
+                        width,
+                        height: 352,
+                        scale: 120,
+                    },
+                );
+                self.size = (width as usize, 352);
+                self.offer(frame + step, configure);
+                self.settle(frame + step);
+            }
+            self.show(frame);
+            self.show(frame + 1);
+        }
+        self.event(
+            serial + 13,
+            0,
+            Event::Configure {
+                width: 2048,
+                height: 1200,
+                scale: 120,
+            },
+        );
+        le(&mut req, 40, number + 4);
+        let _unanswered = self.request(self.ring, &req);
+        self.event(serial + 14, 0, Event::CloseRequested);
     }
     fn close(&mut self) {
         self.write(

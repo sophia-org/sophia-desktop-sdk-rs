@@ -13,7 +13,7 @@ use sophia_application_client::{
     protocol::{Body, Event, Record},
 };
 use sophia_namespace_client::Namespace;
-use sophia_shell_protocol::pixel_ring::PresentedResult;
+use sophia_shell_protocol::pixel_ring::{Damage, PresentedResult};
 use std::{
     collections::VecDeque,
     time::{Duration, Instant},
@@ -36,6 +36,7 @@ pub(super) fn run(client: Client, names: &Namespace) -> Result<()> {
         growth: Growth::new(&active.writer, &active.grant, SLOTS).map_err(|_| "growth setup")?,
         refused: None,
         configured: active.initial.serial,
+        painted: None,
         latest: active.initial,
         redraws: VecDeque::from([(active.initial, Colour::default())]),
         controls: Controls::default(),
@@ -67,6 +68,7 @@ struct WindowLoop {
     controls: Controls,
     latest: Configure,
     configured: u64,
+    painted: Option<(u64, u8)>,
     next: u64,
     redraws: VecDeque<(Configure, Colour)>,
     submission: Option<Submission>,
@@ -122,9 +124,27 @@ impl WindowLoop {
         }
         let frame = self.next;
         self.next = frame.checked_add(1).ok_or("frame number exhausted")?;
+        // A solid colour changes every pixel, or none after coalescing.
+        let unchanged = self
+            .painted
+            .is_some_and(|(n, c)| writer.patch_base(SLOT) == Some(n) && c == colour.index());
+        let (width, height) = if unchanged {
+            (0, 0)
+        } else {
+            writer.dimensions()
+        };
+        let damage = Damage {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
         let offer = writer
-            .draw(SLOT, frame, |pixels| colour.paint(pixels))
+            .draw_with_damage(SLOT, frame, damage, |pixels| {
+                unchanged || colour.paint(pixels)
+            })
             .map_err(|e| format!("draw {frame}: {e:?}"))?;
+        self.painted = Some((frame, colour.index()));
         event!(
             "COLOUR frame frame={frame} configure={} width={} height={} colour={}",
             config.serial,

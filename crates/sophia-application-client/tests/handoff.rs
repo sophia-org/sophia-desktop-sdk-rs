@@ -180,10 +180,110 @@ fn handoff_keeps_one_frame_sequence_and_separate_slot_leases() {
     claim.granted(&next[16]).unwrap();
     let mut c = claim.ready(&next[21]).unwrap();
     b.replace_by(&mut c).unwrap();
+    // The generation survives reuse. Neither picture is a baseline here.
+    assert_eq!(c.patch_base(1), None);
+    let empty = sophia_shell_protocol::pixel_ring::Damage {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+    };
+    assert_eq!(
+        c.draw_with_damage(1, 15, ma.view(), empty, |_| panic!()),
+        Err(Error::Invalid)
+    );
     assert!(c.draw(1, 14, ma.view(), |_| true).is_err());
     let offer = c.draw(1, 15, ma.view(), |_| true).unwrap();
     assert_eq!(offer.source.generation, 4);
 }
+#[test]
+fn an_old_presentation_cannot_release_a_patch_on_the_replacement_ring() {
+    use sophia_shell_protocol::pixel_ring::Damage;
+
+    let last = Damage {
+        x: 809,
+        y: 527,
+        width: 1,
+        height: 1,
+    };
+    for (withdrawn, refused) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut v = rows("cross");
+        let g = grant();
+        let mut a = fresh(&g, &v, 0);
+        let mut original = Memory::new(1_044_480);
+        original.frame(&mut a, 13, &v[6]);
+        a.receipt(&v[7]).unwrap();
+        let mut b = fresh(&g, &v, 1);
+        a.replace_by(&mut b).unwrap();
+        let mut image = Memory::new(2_093_056);
+        assert_eq!(
+            b.draw_with_damage(1, 14, image.view(), last, |_| panic!()),
+            Err(Error::Invalid)
+        );
+        image.frame(&mut b, 14, &v[17]);
+        assert_eq!(a.begin_return().unwrap(), v[18]);
+        let _kept = a.finish_return(&v[19]).unwrap();
+        for i in [20, 21] {
+            a.receipt_pair(&mut b, &v[i]).unwrap();
+            assert!(!b.free(1));
+            assert_eq!(b.patch_base(1), None);
+        }
+        a.receipt_pair(&mut b, &v[25]).unwrap();
+        assert_eq!(b.patch_base(0), None);
+        assert_eq!(b.patch_base(1), Some(14));
+        let bytes = 810 * 528 * 4;
+        let offer = b
+            .draw_with_damage(1, 15, image.view(), last, |pixels| {
+                assert_eq!(pixels.len(), bytes);
+                pixels[bytes - 4] = 1;
+                true
+            })
+            .unwrap();
+        assert_eq!(offer.damage, last);
+        assert_eq!((offer.source.ring, offer.source.generation), (38, 4));
+        // The old ring has already closed. Either presentation result is final.
+        if withdrawn {
+            v[26][24..].fill(0);
+            v[26][24] = 2;
+            v[26][28] = 1;
+        }
+        for e in &v[26..=27] {
+            a.receipt_pair(&mut b, e).unwrap();
+            assert!(!b.free(1));
+            assert_eq!(b.patch_base(1), None);
+        }
+        let mut outcome = v[21].clone();
+        outcome[8] = 7;
+        outcome[16] = 15;
+        if refused {
+            outcome[24] = 3;
+            outcome[28] = 3;
+        }
+        a.receipt_pair(&mut b, &outcome).unwrap();
+        let mut released = v[25].clone();
+        released[8] = 8;
+        assert_eq!(a.receipt_pair(&mut b, &released), Err(Error::Stale));
+        assert!(!b.free(1));
+        assert_eq!(b.patch_base(1), None);
+        released[24] = 4;
+        a.receipt_pair(&mut b, &released).unwrap();
+        assert!(b.free(1));
+        assert_eq!(b.patch_base(1), (!refused).then_some(15));
+        let mut shown = v[27].clone();
+        shown[8] = 9;
+        shown[16] = 15;
+        let result = a.receipt_pair(&mut b, &shown);
+        if refused {
+            assert_eq!(result, Err(Error::Stale));
+        } else {
+            result.unwrap();
+        }
+        let mut expected = vec![3; bytes];
+        expected[bytes - 4] = 1;
+        assert!(image.pixels[..bytes] == expected);
+    }
+}
+
 #[test]
 fn refusal_of_growth_preserves_the_original() {
     let v = rows("refuse");
@@ -201,6 +301,7 @@ fn refusal_of_growth_preserves_the_original() {
     expected[40] = 9;
     expected[64..72].copy_from_slice(&(810u64 * 528 * 4).to_le_bytes());
     assert_eq!(smaller.encode(), expected);
+    assert_eq!(a.patch_base(1), Some(13));
     m.frame(&mut a, 14, &v[12]);
     for e in &v[13..=15] {
         a.receipt(e).unwrap();

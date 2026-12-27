@@ -4,9 +4,9 @@
 //! No grant, authentication or host qualification is established here.
 //! On channel loss or revocation drop the producer and stop touching its mapping.
 use sophia_shell_protocol::pixel_ring::{
-    Channel, Checked, Damage, Family, FrameOffer, OutcomeResult, PIXEL_RING_HEADER_BYTES,
-    PixelFormat, PresentedResult, Record, RingGeometry, RingLayout, RingMapped, RingRequest, Role,
-    SlotUse, v2,
+    Channel, Checked, Damage, Family, FrameAdmission, FrameOffer, OutcomeResult,
+    PIXEL_RING_HEADER_BYTES, PixelFormat, PresentedResult, Record, RingGeometry, RingLayout,
+    RingMapped, RingRequest, Role, SlotUse, v2,
 };
 use std::sync::atomic::{AtomicU64, Ordering, fence};
 
@@ -405,6 +405,8 @@ impl Mapped {
             pending: [None; 6],
             last_frame: 0,
             last_serial: 0,
+            configure_accepted: false,
+            patch_slot: None,
         })
     }
 }
@@ -412,6 +414,7 @@ impl Mapped {
 #[derive(Clone, Copy, Default)]
 struct Slot {
     generation: u64,
+    configure: u64,
     frame: Option<u64>,
     outcome: Option<OutcomeResult>,
 }
@@ -434,6 +437,8 @@ pub struct Producer {
     pending: [Option<u64>; 6],
     last_frame: u64,
     last_serial: u64,
+    configure_accepted: bool,
+    patch_slot: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -456,6 +461,13 @@ impl Producer {
             && self.slots[slot as usize].frame.is_none()
     }
 
+    /// Last accepted and released frame when this slot is still its complete
+    /// image and the Configure is unchanged. The owner must retain the same
+    /// storage. A failed draw also invalidates the previous contents.
+    pub fn patch_base(&self, slot: u32) -> Option<u64> {
+        (self.free(slot) && self.patch_slot == Some(slot)).then_some(self.last_frame)
+    }
+
     /// Use a newer Configure of the same window for future offers. Existing
     /// leases and pending presentations keep their original identities.
     pub fn reconfigure(&mut self, config: Configure) -> Result<()> {
@@ -468,6 +480,8 @@ impl Producer {
         }
         let (width, height, _) = config.checked_size(r.bounds, r.expected.capacity)?;
         r.configure = config.serial;
+        self.configure_accepted = false;
+        self.patch_slot = None;
         r.width = width;
         r.height = height;
         Ok(())
@@ -499,6 +513,32 @@ impl Producer {
         view: SlotView<'_>,
         fill: impl FnOnce(&mut [u8]) -> bool,
     ) -> Result<Checked<FrameOffer>> {
+        let (width, height) = self.dimensions();
+        self.draw_with_damage(
+            slot,
+            frame,
+            view,
+            Damage {
+                x: 0,
+                y: 0,
+                width,
+                height,
+            },
+            fill,
+        )
+    }
+
+    /// Describe changes since the last admitted offer, in buffer pixels.
+    /// Leave a complete image. Partial or empty damage requires an accepted
+    /// frame for this Configure. Invalid damage never invokes the callback.
+    pub fn draw_with_damage(
+        &mut self,
+        slot: u32,
+        frame: u64,
+        view: SlotView<'_>,
+        damage: Damage,
+        fill: impl FnOnce(&mut [u8]) -> bool,
+    ) -> Result<Checked<FrameOffer>> {
         let g = self.ring.grant;
         let (width, height) = self.dimensions();
         if self
@@ -516,6 +556,17 @@ impl Producer {
         }
         let state = &mut self.slots[slot as usize];
         let generation = state.generation.checked_add(2).ok_or(Error::Exhausted)?;
+        let len = FrameAdmission {
+            capacity: g.geometry.capacity,
+            width,
+            height,
+            damage,
+            first_after_configure: !self.configure_accepted,
+            previous_generation: state.generation,
+            offered_generation: generation,
+        }
+        .image_bytes()
+        .map_err(|_| Error::Invalid)? as usize;
         let offer = Checked::new(
             APP,
             FrameOffer {
@@ -523,12 +574,7 @@ impl Producer {
                 configure: self.ring.request.configure,
                 width,
                 height,
-                damage: Damage {
-                    x: 0,
-                    y: 0,
-                    width,
-                    height,
-                },
+                damage,
                 source: SlotUse {
                     ring: g.ring.id as u32,
                     slot,
@@ -539,14 +585,15 @@ impl Producer {
         .map_err(|_| Error::Invalid)?;
         // Reserve the generation even if drawing is abandoned or unwinds.
         self.started = true;
+        self.patch_slot = None;
         state.generation = generation;
         view.word.store((generation - 1).to_le(), Ordering::Relaxed);
         fence(Ordering::SeqCst);
-        let len = width as usize * height as usize * 4;
         if !fill(&mut view.pixels[..len]) {
             return Err(Error::Abandoned);
         }
         view.word.store(generation.to_le(), Ordering::Release);
+        state.configure = self.ring.request.configure;
         state.frame = Some(frame);
         self.last_frame = frame;
         Ok(offer)
@@ -563,6 +610,11 @@ impl Producer {
                     .find(|s| s.frame == Some(o.frame) && s.outcome.is_none())
                     .ok_or(Error::Stale)?;
                 slot.outcome = Some(o.result);
+                if o.result == OutcomeResult::Accepted
+                    && slot.configure == self.ring.request.configure
+                {
+                    self.configure_accepted = true;
+                }
                 (o.serial, Receipt::Outcome(o.frame, o.result))
             }
             Record::Released(r)
@@ -580,8 +632,14 @@ impl Producer {
                         .find(|p| p.is_none())
                         .ok_or(Error::Busy)? = Some(frame);
                 }
+                let keep = state.outcome == Some(OutcomeResult::Accepted)
+                    && frame == self.last_frame
+                    && state.configure == self.ring.request.configure;
                 state.frame = None;
                 state.outcome = None;
+                if keep && self.slots.iter().all(|s| s.frame.is_none()) {
+                    self.patch_slot = Some(r.source.slot);
+                }
                 (r.serial, Receipt::Released(r.source))
             }
             Record::Presented(p) if p.serial > self.last_serial => {

@@ -84,6 +84,16 @@ It waits for the last release before replacing the writer. On Ready it
 discards the old ring and fills the whole new image. A late Presented
 still belongs to its original frame. Discard frees no source charge on
 this host. The wire format and host permissions stay the same.
+### Reporting application damage
+
+`Producer::draw_with_damage` and `Writer::draw_with_damage`
+take a rectangle in buffer pixels. Supply a complete image on every draw.
+Include every change since the last admitted offer. If admission is
+uncertain, follow the existing custody rules. Send full damage until an
+Outcome accepts a frame for the current Configure, even when the size
+stays the same. An empty rectangle inside the image means no change.
+The original draw calls continue to report full damage. Session decides
+how much it can safely copy.
 
 ### Native colour window
 

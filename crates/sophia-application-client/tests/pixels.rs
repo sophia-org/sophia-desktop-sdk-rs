@@ -64,6 +64,135 @@ fn ring() -> Producer {
 }
 
 #[test]
+fn damage_needs_acceptance_of_this_exact_configure() {
+    use sophia_shell_protocol::pixel_ring::Damage;
+    let rect = |x, y, width, height| Damage {
+        x,
+        y,
+        width,
+        height,
+    };
+    let small = rect(17, 29, 64, 64);
+    let empty = rect(810, 528, 0, 0);
+    let newer = Configure {
+        serial: CONFIG.serial + 1,
+        ..CONFIG
+    };
+    let fill = |image: &mut [u8]| {
+        assert_eq!(image.len(), BYTES);
+        image.fill(255);
+        true
+    };
+    for scenario in 0..5 {
+        let mut p = ring();
+        let mut pixels = vec![0; BYTES];
+        let word = AtomicU64::new(0);
+        fn view<'a>(word: &'a AtomicU64, pixels: &'a mut [u8]) -> SlotView<'a> {
+            SlotView {
+                offset: STRIDE,
+                word,
+                pixels,
+            }
+        }
+        assert_eq!(
+            p.draw_with_damage(1, 13, view(&word, &mut pixels), small, |_| panic!()),
+            Err(Error::Invalid)
+        );
+        assert_eq!(word.load(Ordering::Relaxed), 0);
+        let first = p
+            .draw_with_damage(1, 13, view(&word, &mut pixels), rect(0, 0, 810, 528), fill)
+            .unwrap();
+        assert_eq!(first.encode(), row("offer"));
+        let mut outcome = row("accepted");
+        if scenario == 1 {
+            outcome[24] = 3; // refused
+            outcome[28] = 1;
+        } else if scenario == 2 {
+            // Same size, new Configure. The old result arrives late.
+            p.reconfigure(newer).unwrap();
+        }
+        p.receipt(&outcome).unwrap();
+        p.receipt(&row("released")).unwrap();
+        if scenario == 3 {
+            p.reconfigure(newer).unwrap();
+        }
+        assert_eq!(p.patch_base(0), None);
+        assert_eq!(p.patch_base(1), matches!(scenario, 0 | 4).then_some(13));
+        for invalid in [
+            rect(747, 29, 64, 64),
+            rect(17, 465, 64, 64),
+            rect(u32::MAX, 0, 1, 1),
+            rect(0, 1, 0, u32::MAX),
+            rect(811, 528, 0, 0),
+        ] {
+            assert_eq!(
+                p.draw_with_damage(1, 14, view(&word, &mut pixels), invalid, |_| panic!()),
+                Err(Error::Invalid)
+            );
+        }
+        if scenario == 4 {
+            assert_eq!(
+                p.draw_with_damage(1, 14, view(&word, &mut pixels), small, |_| false),
+                Err(Error::Abandoned)
+            );
+            assert_eq!(p.patch_base(1), None);
+            let full = p.draw(1, 14, view(&word, &mut pixels), fill).unwrap();
+            assert_eq!(full.source.generation, 6);
+            continue;
+        }
+        if scenario != 0 {
+            for partial in [empty, small] {
+                assert_eq!(
+                    p.draw_with_damage(1, 14, view(&word, &mut pixels), partial, |_| panic!()),
+                    Err(Error::Invalid)
+                );
+            }
+            let full = p.draw(1, 14, view(&word, &mut pixels), fill).unwrap();
+            assert_eq!(full.source.generation, 4);
+        } else {
+            let offer = p
+                .draw_with_damage(1, 14, view(&word, &mut pixels), small, |bytes| {
+                    for y in 29..93 {
+                        let start = (810 * y + 17) * 4;
+                        bytes[start..start + 64 * 4].fill(42);
+                    }
+                    true
+                })
+                .unwrap();
+            for (i, byte) in pixels.iter().enumerate() {
+                let (x, y) = (i / 4 % 810, i / 4 / 810);
+                assert_eq!(
+                    *byte,
+                    if (17..81).contains(&x) && (29..93).contains(&y) {
+                        42
+                    } else {
+                        255
+                    }
+                );
+            }
+            assert_eq!(offer.source.generation, 4);
+            assert_eq!(offer.damage, small);
+            let mut expected = row("offer");
+            expected[8] = 14;
+            expected[32..48].fill(0);
+            expected[32] = 17;
+            expected[36] = 29;
+            expected[40] = 64;
+            expected[44] = 64;
+            expected[56] = 4;
+            assert_eq!(offer.encode(), expected);
+            p.not_admitted(1, 14).unwrap();
+            assert_eq!(p.patch_base(1), None);
+            let no_change = p
+                .draw_with_damage(1, 15, view(&word, &mut pixels), empty, fill)
+                .unwrap();
+            assert_eq!(no_change.damage, empty);
+            assert_eq!(no_change.source.generation, 6);
+        }
+    }
+}
+
+#[test]
 fn full_frame_outcome_release_and_late_presentation() {
     let mut r = ring();
     let word = AtomicU64::new(0);
