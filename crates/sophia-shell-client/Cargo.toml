@@ -22,8 +22,8 @@ workspace = true
 rustix = { workspace = true, features = ["net", "fs"] }
 
 [features]
-experimental-panel-pt3 = ["rustix/net", "rustix/process"]
+experimental-panel-st1 = ["rustix/net", "rustix/process"]
 
 [[example]]
-name = "private-panel-pt3"
-required-features = ["experimental-panel-pt3"]
+name = "private-panel-st1"
+required-features = ["experimental-panel-st1"]

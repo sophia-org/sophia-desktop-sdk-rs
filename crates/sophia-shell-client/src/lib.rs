@@ -1342,5 +1342,5 @@ pub struct ImageReadiness<'a> {
 #[path = "files/image_dma_api.rs"]
 mod image_dma_api;
 
-#[cfg(all(target_os = "linux", feature = "experimental-panel-pt3"))]
+#[cfg(all(target_os = "linux", feature = "experimental-panel-st1"))]
 pub mod private_panel;

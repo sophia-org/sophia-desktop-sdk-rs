@@ -61,7 +61,10 @@ impl Wire {
             SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
             None,
         )?;
-        net::connect(&fd, &SocketAddrUnix::new(path.with_file_name("t533.sock"))?)?;
+        net::connect(
+            &fd,
+            &SocketAddrUnix::new(path.with_file_name("pixel-v1.sock"))?,
+        )?;
         let server = net::sockopt::socket_peercred(&self.pipe)?;
         check(
             server.uid == rustix::process::geteuid()
@@ -75,7 +78,13 @@ impl Wire {
     }
 
     pub fn control(&mut self) -> Result<Fid> {
-        open(&mut self.pipe, self.root, b"pixel-trial", 2, self.until)
+        open(
+            &mut self.pipe,
+            self.root,
+            b"pixel-transfer-v1",
+            2,
+            self.until,
+        )
     }
 
     pub fn write(&mut self, fid: Fid, bytes: &[u8]) -> Result<()> {
@@ -128,7 +137,7 @@ impl Wire {
             self.at = 0;
         }
         let rest = &self.batch[self.at..];
-        let start = if rest.starts_with(b"PT3") { 4 } else { 0 };
+        let start = if rest.starts_with(b"ST1") { 4 } else { 0 };
         let len = u32::from_le_bytes(
             rest.get(start..start + 4)
                 .ok_or("short header")?

@@ -1,13 +1,13 @@
 # Provenance
 
-## Private panel fixture, 2026-12-29
+## Shell transfers into Session storage, 2026-12-29
 
-Sophia's signed development commit
-`132b02ee16519312307945c99288dfd2189ab67d` supplies
-`crates/sophia-session/tests/support/private-panel-pt3.kdl` and its
-four `.tsv` records. The copies in `spec/` and `spec/golden/` describe
-one disposable Linux test. Both SDKs check the same bytes. The fixture
-has no public allocation and does not change the shell contract.
+Sophia commit `d888030ccdf443dffd9d3d8b29843229cb7b08c3` supplies
+`docs/sophia-shell-transfer-v1.md`, `protocol/sophia-shell-transfer-v1.kdl`
+and `protocol/golden/sophia-shell-transfer-v1.tsv`. The byte-identical
+copies under `spec/` and `spec/golden/` replace the private panel fixture.
+Their SHA-256 digests are in `spec/SHA256SUMS`. The Rust example exercises
+the single-target, full-frame subset. Host qualification remains separate.
 
 ## Application pixels v2, 2026-12-27
 

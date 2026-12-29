@@ -1,13 +1,11 @@
-//! Private Linux PT3 interoperability trial. One supplied bar grant, one fixed
-//! allocation and one whole-image offer at a time. No role discovery or fallback.
-//! Each operation consumes the owner so a refusal closes both transports.
+//! Opt-in Linux ST1 bar producer for shell revision 18. The caller supplies
+//! one role path and equal epochs. One full image can be in flight at a time.
+//! Ordinary records reuse the revision 8 subset. This profile never negotiates
+//! frame transactions or falls back to another revision.
 //!
-//! The private Session fixture at Sophia 132b02ee1 supplies both paths and
-//! equal epochs. Ordinary records reuse the revision 8 subset under an exact
-//! revision 16 negotiation. This profile cannot enable a host or a public
-//! role revision. Its blocking calls belong on a dedicated test thread.
-//! A successful draw returns source custody. Only collect confirms all
-//! destination returns. Neither is evidence of presentation or kernel release.
+//! Use a dedicated thread for these blocking operations. A failed operation
+//! consumes the owner and closes both sockets. Draw returns source custody.
+//! Collect confirms all destination returns. Neither proves presentation.
 use sophia_9p_records::Fid;
 use sophia_shell_protocol::{shell_files::*, *};
 use std::{
@@ -21,6 +19,11 @@ use wire::Wire;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(5);
+const HELLO: ShellV1ClientHello = ShellV1ClientHello {
+    minimum_revision: 18,
+    maximum_revision: 18,
+    required_capabilities: 0x0800_0781,
+};
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 24;
 /// One tightly packed 1920 by 24 image.
@@ -38,7 +41,7 @@ fn check(ok: bool, why: &'static str) -> Result<()> {
     if ok { Ok(()) } else { Err(why.into()) }
 }
 fn codec(e: impl std::fmt::Debug) -> String {
-    format!("PT3 shell codec: {e:?}")
+    format!("ST1 shell codec: {e:?}")
 }
 fn resource(id: u64) -> ContentResourceId {
     ContentResourceId { id, generation: 1 }
@@ -74,7 +77,7 @@ fn packet(magic: &[u8; 4], words: &[u64], ints: &[u32]) -> Vec<u8> {
 
 fn discovery(e: u64) -> Vec<u8> {
     packet(
-        b"PT3D",
+        b"ST1D",
         &[e, e, e, 1, 1, 1, 1, 1, WIDTH.into(), HEIGHT.into()],
         &[],
     )
@@ -82,7 +85,7 @@ fn discovery(e: u64) -> Vec<u8> {
 
 fn offer(e: u64, n: u64) -> Vec<u8> {
     packet(
-        b"PT3O",
+        b"ST1O",
         &[e, e, e, n, n, 1, 1, 1, 1, 1, 1],
         &[WIDTH, HEIGHT, WIDTH * 4, 1, 0, 0, WIDTH, HEIGHT],
     )
@@ -112,7 +115,7 @@ impl Expect {
             }
             Self::Welcome => {
                 let w = decode_shell_file_negotiated(b).map_err(codec)?.welcome;
-                (w.connection_epoch, w.selected_revision, w.capabilities) == (e, 16, 0x0200_0783)
+                (w.connection_epoch, w.selected_revision, w.capabilities) == (e, 18, 0x0800_0783)
             }
             Self::Allocation => {
                 let a = decode_shell_file_allocation_result(b).map_err(codec)?;
@@ -138,7 +141,7 @@ impl Expect {
             // the exact full rectangle, length and zero reserved fields.
             Self::Request(n) => {
                 b == packet(
-                    b"PT3Q",
+                    b"ST1Q",
                     &[e, e, e, sequence, n, n, 1],
                     &[0, 0, WIDTH, HEIGHT, FRAME_BYTES as u32, 0, 0, 0],
                 )
@@ -158,11 +161,11 @@ impl Expect {
                     }
             }
             Self::Release(n) => {
-                b == packet(b"PT3R", &[e, e, e, sequence, n, n, 1, 0, 0, 0, 0], &[])
+                b == packet(b"ST1R", &[e, e, e, sequence, n, n, 1, 0, 0, 0, 0], &[])
             }
             Self::Returns => false,
         };
-        check(ok, "unexpected PT3 event or identity")
+        check(ok, "unexpected ST1 event or identity")
     }
 }
 
@@ -180,7 +183,7 @@ impl Journal {
         loop {
             let bytes = self.wire.next()?;
             self.sequence += 1;
-            let kind = if bytes.starts_with(b"PT3") {
+            let kind = if bytes.starts_with(b"ST1") {
                 None
             } else {
                 let h = decode_shell_file_record(&bytes, ShellFileClass::Event)
@@ -260,12 +263,7 @@ impl Panel {
             returned: 0,
         };
         let h = header(epoch, 1, ShellFileKind::Negotiate);
-        let hello = ShellV1ClientHello {
-            minimum_revision: 16,
-            maximum_revision: 16,
-            required_capabilities: 0x0200_0781,
-        };
-        journal.submit(h, encode_shell_file_negotiate(h, hello).map_err(codec)?)?;
+        journal.submit(h, encode_shell_file_negotiate(h, HELLO).map_err(codec)?)?;
         journal.expect(Expect::Welcome)?;
         let stream = journal.wire.stream(path)?;
         let h = header(epoch, 2, ShellFileKind::AllocationRequest);

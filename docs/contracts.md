@@ -38,20 +38,30 @@ The independent codec in `sophia_shell_protocol::pixel_ring` checks
 1,755 records, 35 layouts and 86 admissions from `spec/golden/`.
 Host qualification and channel negotiation remain separate.
 
-## Private Linux panel fixture
+## Session-owned shell transfers on Linux
 
-The [test profile](../spec/private-panel-pt3.kdl) and [four example
-records](../spec/golden/private-panel-pt3.tsv) cover a single 1920 by 24
-bar with full damage. Session supplies equal epochs, one output and one
-allocation. One loan may be outstanding. Reuse the source only after
-successful status and producer release. The destination has its own
-retirement and last-reader return. Loss, timeout or refusal ends the
-trial without replay. The fixture cannot authorize a host, exercise frame
-transactions or negotiate a public replacement for revision 10.
+The [transfer contract](../spec/sophia-shell-transfer-v1.md),
+[layout](../spec/sophia-shell-transfer-v1.kdl) and
+[shared vectors](../spec/golden/sophia-shell-transfer-v1.tsv) define
+the revision 18 profile. The example below uses the single-target
+fixture with equal connection, grant and channel IDs. The protocol also
+permits distinct IDs and two targets, which this example rejects.
 
-The opt-in `experimental-panel-pt3` feature in `sophia-shell-client`
-provides the `private-panel-pt3` example. Supply its executable to
-Sophia's `sdk_panel_with_window_and_neighbours` test through
-`SOPHIA_PRIVATE_PANEL_PEER`. The child owns both sockets. Drawing borrows
-the source through release, and collecting waits for all destination
-returns. Each operation consumes the owner, so failure closes the channel.
+The opt-in `experimental-panel-st1` feature in `sophia-shell-client`
+provides the `private-panel-st1` test executable. It requests only
+revision 18 with mask `0x08000781` and accepts only an exact revision 18
+welcome with `0x08000783`. It never requests frame transactions, retries
+another profile or enables host policy.
+
+The caller supplies a trusted role socket and equal connection and grant
+epochs. The client checks that the role socket and sibling `pixel-v1.sock`
+have the same peer credentials and that the server runs under the client's
+UID. It opens `pixel-transfer-v1` on the authenticated 9P connection.
+This profile covers one 1920 by 24 bar with full damage, one output and
+one outstanding offer. Use a dedicated thread for blocking operations.
+
+`Panel::draw` borrows the source through accepted resource status and
+producer release, then submits retirement. `Panel::collect` waits for
+every destination return after the final reader lets go. Neither operation
+proves presentation. Loss, timeout or refusal drops the owner and closes
+both sockets without replay. The SDK does not select this profile by default.

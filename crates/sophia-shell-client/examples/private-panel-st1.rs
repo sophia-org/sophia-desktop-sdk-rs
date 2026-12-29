@@ -2,7 +2,7 @@
 //! The driver releases the final destination reader after settled.
 #[cfg(not(target_os = "linux"))]
 fn main() {
-    eprintln!("private PT3 requires Linux");
+    eprintln!("private ST1 requires Linux");
     std::process::exit(1);
 }
 

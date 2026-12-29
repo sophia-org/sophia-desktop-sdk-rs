@@ -8,7 +8,7 @@ const GRANT: ContentGrant = ContentGrant {
 
 fn request() -> [u8; 96] {
     let mut bytes = [0u8; 96];
-    bytes[..8].copy_from_slice(b"PT3Q\x60\0\0\0");
+    bytes[..8].copy_from_slice(b"ST1Q\x60\0\0\0");
     for (slot, value) in bytes[8..64]
         .chunks_exact_mut(8)
         .zip([7u64, 7, 7, 9, 3, 3, 1])
@@ -133,8 +133,8 @@ fn pinned_session_examples_match_every_control_byte() {
         connection_epoch: 41,
         content_grant_epoch: 41,
     };
-    let mut lines = include_str!("../../../../spec/golden/private-panel-pt3.tsv").lines();
-    for tag in ["PT3D", "PT3O", "PT3Q", "PT3R"] {
+    let mut lines = include_str!("../../../../spec/golden/sophia-shell-transfer-v1.tsv").lines();
+    for tag in ["ST1D", "ST1O", "ST1Q", "ST1R"] {
         let (kind, hex) = lines.next().unwrap().split_once('\t').unwrap();
         assert_eq!(kind, tag);
         let bytes: Vec<u8> = (0..hex.len())
@@ -142,13 +142,16 @@ fn pinned_session_examples_match_every_control_byte() {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
         let accepts = |record: &[u8]| match tag {
-            "PT3D" => discovery(41) == record,
-            "PT3O" => offer(41, 1) == record,
-            "PT3Q" => Expect::Request(1).verify(grant, 9, record).is_ok(),
-            "PT3R" => Expect::Release(1).verify(grant, 11, record).is_ok(),
+            "ST1D" => discovery(41) == record,
+            "ST1O" => offer(41, 1) == record,
+            "ST1Q" => Expect::Request(1).verify(grant, 9, record).is_ok(),
+            "ST1R" => Expect::Release(1).verify(grant, 11, record).is_ok(),
             _ => unreachable!(),
         };
         assert!(accepts(&bytes));
+        let mut legacy = bytes.clone();
+        legacy[..3].copy_from_slice(b"PT3");
+        assert!(!accepts(&legacy), "{tag} legacy magic");
         for i in 0..bytes.len() {
             let mut changed = bytes.clone();
             changed[i] ^= 1;
@@ -156,4 +159,55 @@ fn pinned_session_examples_match_every_control_byte() {
         }
     }
     assert!(lines.next().is_none());
+}
+
+#[test]
+fn legacy_magic_cannot_authorize_a_transfer() {
+    let mut old_request = request();
+    old_request[..4].copy_from_slice(b"PT3Q");
+    assert!(Expect::Request(3).verify(GRANT, 9, &old_request).is_err());
+    let mut old_release = release();
+    old_release[..4].copy_from_slice(b"PT3R");
+    assert!(Expect::Release(3).verify(GRANT, 11, &old_release).is_err());
+}
+
+#[test]
+fn legacy_or_frame_transaction_welcome_is_refused() {
+    let accepts = |selected_revision, capabilities| {
+        let bytes = encode_shell_file_negotiated(
+            ShellFileHeader {
+                kind: ShellFileKind::Negotiated,
+                connection_epoch: 7,
+                submission_id: 0,
+                sequence: 2,
+            },
+            ShellFileNegotiated {
+                welcome: ShellV1ServerWelcome {
+                    selected_revision,
+                    connection_epoch: 7,
+                    capabilities,
+                    max_descriptors: 16,
+                    max_label_bytes: 128,
+                    max_pending_activations: 16,
+                },
+                limits_published: true,
+            },
+        )
+        .unwrap();
+        Expect::Welcome.verify(GRANT, 2, &bytes).is_ok()
+    };
+    assert!(!accepts(16, 0x0200_0783));
+    assert!(!accepts(16, 0x0800_0783));
+    assert!(!accepts(18, 0x0200_0783));
+    assert!(!accepts(18, 0x0800_0781));
+    assert!(!accepts(18, 0x0800_0783 | SHELL_FRAME_CAPABILITY));
+    assert!(accepts(18, 0x0800_0783));
+}
+
+#[test]
+fn only_the_exact_transfer_profile_is_requested() {
+    let bytes = encode_shell_file_negotiate(header(7, 1, ShellFileKind::Negotiate), HELLO).unwrap();
+    let hello = decode_shell_file_negotiate(&bytes).unwrap();
+    assert_eq!((hello.minimum_revision, hello.maximum_revision), (18, 18));
+    assert_eq!(hello.required_capabilities, 0x0800_0781);
 }
