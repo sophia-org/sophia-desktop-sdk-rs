@@ -172,8 +172,8 @@ fn legacy_magic_cannot_authorize_a_transfer() {
 }
 
 #[test]
-fn legacy_or_frame_transaction_welcome_is_refused() {
-    let accepts = |selected_revision, capabilities| {
+fn negotiated_modes_never_downgrade_or_accept_extra_bits() {
+    let welcome = |mode, selected_revision, capabilities| {
         let bytes = encode_shell_file_negotiated(
             ShellFileHeader {
                 kind: ShellFileKind::Negotiated,
@@ -194,20 +194,35 @@ fn legacy_or_frame_transaction_welcome_is_refused() {
             },
         )
         .unwrap();
-        Expect::Welcome.verify(GRANT, 2, &bytes).is_ok()
+        Expect::Welcome(mode).verify(GRANT, 2, &bytes).is_ok()
     };
+    let accepts = |rev, mask| welcome(Mode::Transfers, rev, mask);
     assert!(!accepts(16, 0x0200_0783));
     assert!(!accepts(16, 0x0800_0783));
     assert!(!accepts(18, 0x0200_0783));
     assert!(!accepts(18, 0x0800_0781));
     assert!(!accepts(18, 0x0800_0783 | SHELL_FRAME_CAPABILITY));
     assert!(accepts(18, 0x0800_0783));
+    let frames = |rev, mask| welcome(Mode::RetainedPair, rev, mask);
+    assert!(frames(18, 0x0804_0783));
+    assert!(!frames(13, 0x0804_0783));
+    assert!(!frames(18, 0x0800_0783));
+    for bit in 0..64 {
+        assert!(!frames(18, 0x0804_0783 ^ (1u64 << bit)));
+    }
 }
 
 #[test]
-fn only_the_exact_transfer_profile_is_requested() {
-    let bytes = encode_shell_file_negotiate(header(7, 1, ShellFileKind::Negotiate), HELLO).unwrap();
-    let hello = decode_shell_file_negotiate(&bytes).unwrap();
-    assert_eq!((hello.minimum_revision, hello.maximum_revision), (18, 18));
-    assert_eq!(hello.required_capabilities, 0x0800_0781);
+fn only_the_selected_profile_is_requested() {
+    for (mode, mask) in [
+        (Mode::Transfers, 0x0800_0781),
+        (Mode::RetainedPair, 0x0804_0781),
+    ] {
+        let bytes =
+            encode_shell_file_negotiate(header(7, 1, ShellFileKind::Negotiate), mode.hello())
+                .unwrap();
+        let hello = decode_shell_file_negotiate(&bytes).unwrap();
+        assert_eq!((hello.minimum_revision, hello.maximum_revision), (18, 18));
+        assert_eq!(hello.required_capabilities, mask);
+    }
 }

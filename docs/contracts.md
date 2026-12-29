@@ -48,10 +48,10 @@ fixture with equal connection, grant and channel IDs. The protocol also
 permits distinct IDs and two targets, which this example rejects.
 
 The opt-in `experimental-panel-st1` feature in `sophia-shell-client`
-provides the `private-panel-st1` test executable. It requests only
+provides the `private-panel-st1` test executable. With no arguments it requests only
 revision 18 with mask `0x08000781` and accepts only an exact revision 18
-welcome with `0x08000783`. It never requests frame transactions, retries
-another profile or enables host policy.
+welcome with `0x08000783`. Neither mode retries another profile or
+enables host policy.
 
 The caller supplies a trusted role socket and equal connection and grant
 epochs. The client checks that the role socket and sibling `pixel-v1.sock`
@@ -60,8 +60,22 @@ UID. It opens `pixel-transfer-v1` on the authenticated 9P connection.
 This profile covers one 1920 by 24 bar with full damage, one output and
 one outstanding offer. Use a dedicated thread for blocking operations.
 
-`Panel::draw` borrows the source through accepted resource status and
+In transfer-only mode, `Panel::draw` borrows the source through accepted resource status and
 producer release, then submits retirement. `Panel::collect` waits for
 every destination return after the final reader lets go. Neither operation
 proves presentation. Loss, timeout or refusal drops the owner and closes
 both sockets without replay. The SDK does not select this profile by default.
+
+The example's `--frames` option selects `Mode::RetainedPair` through
+`Panel::connect_with_mode`. It requires exactly two draws and revision 18
+with request `0x08040781` and welcome `0x08040783`. The
+[retained frame contract](../spec/sophia-shell-transfer-frames-v1.md),
+[layout](../spec/sophia-shell-transfer-frames-v1.kdl) and
+[vectors](../spec/golden/sophia-shell-transfer-frames-v1.tsv) reuse the
+revision 13 frame layouts without embedded images or a ring.
+
+Each draw waits for transfer status and producer release before submitting
+its frame. The second frame retires the first. The peer requires both
+Presented notices, accepts the predecessor return only after the second
+Presented and waits for both that return and stream closure before reporting
+`settled` and `returned`. The last displayed resource stays until disconnect.

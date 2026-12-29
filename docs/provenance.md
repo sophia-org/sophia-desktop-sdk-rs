@@ -1,5 +1,14 @@
 # Provenance
 
+## Retained frames over shell transfers, 2026-12-29
+
+Signed Sophia commit `fe8664e383cab950f199212535ed4488cb630150` supplies
+`docs/sophia-shell-transfer-frames-v1.md`,
+`protocol/sophia-shell-transfer-frames-v1.kdl` and
+`protocol/golden/sophia-shell-transfer-frames-v1.tsv`. The copies under
+`spec/` and `spec/golden/` are byte-identical. Their SHA-256 digests are
+in `spec/SHA256SUMS`.
+
 ## Shell transfers into Session storage, 2026-12-29
 
 Sophia commit `d888030ccdf443dffd9d3d8b29843229cb7b08c3` supplies

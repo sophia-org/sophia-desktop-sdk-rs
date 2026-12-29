@@ -1,7 +1,7 @@
 //! Opt-in Linux ST1 bar producer for shell revision 18. The caller supplies
 //! one role path and equal epochs. One full image can be in flight at a time.
-//! Ordinary records reuse the revision 8 subset. This profile never negotiates
-//! frame transactions or falls back to another revision.
+//! Ordinary records reuse the revision 8 subset. Only explicit retained mode
+//! adds base SFT record layouts. Neither mode permits fallback.
 //!
 //! Use a dedicated thread for these blocking operations. A failed operation
 //! consumes the owner and closes both sockets. Draw returns source custody.
@@ -14,6 +14,7 @@ use std::{
     path::Path,
     time::{Duration, Instant},
 };
+mod frames;
 mod wire;
 use wire::Wire;
 
@@ -24,6 +25,42 @@ const HELLO: ShellV1ClientHello = ShellV1ClientHello {
     maximum_revision: 18,
     required_capabilities: 0x0800_0781,
 };
+/// The two choices are exact revision 18 profiles.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Retire each upload immediately.
+    Transfers,
+    /// Present two retained scenes and retire only the predecessor.
+    RetainedPair,
+}
+
+impl Mode {
+    fn hello(self) -> ShellV1ClientHello {
+        let mut hello = HELLO;
+        if self == Self::RetainedPair {
+            hello.required_capabilities |= SHELL_FRAME_CAPABILITY;
+        }
+        hello
+    }
+    fn check_return(self, grant: ContentGrant, n: u64, retired: u64, bytes: &[u8]) -> Result<()> {
+        let id = match self {
+            Self::Transfers => n + 2,
+            Self::RetainedPair => 6,
+        };
+        let expected = transaction(
+            id,
+            ShellContentRecord::ResourceReleased(ContentResourceReleased {
+                grant,
+                resource: resource(n),
+                reason: 0,
+            }),
+        );
+        check(
+            n <= retired && decode_shell_file_resource_released(bytes).map_err(codec)? == expected,
+            "unexpected resource return",
+        )
+    }
+}
 const WIDTH: u32 = 1920;
 const HEIGHT: u32 = 24;
 /// One tightly packed 1920 by 24 image.
@@ -94,7 +131,8 @@ fn offer(e: u64, n: u64) -> Vec<u8> {
 #[derive(Clone, Copy)]
 enum Expect {
     Submitted(ShellFileHeader),
-    Welcome,
+    Welcome(Mode),
+    Frame(frames::Notice),
     Allocation,
     Request(u64),
     Status(u64),
@@ -103,19 +141,37 @@ enum Expect {
 }
 
 impl Expect {
+    // Only frame requests and their notices use the base SFT layout.
+    // In particular, ST1 negotiation itself always uses the ordinary codec.
+    fn layout(self) -> u16 {
+        match self {
+            Self::Frame(_)
+            | Self::Submitted(ShellFileHeader {
+                kind:
+                    ShellFileKind::FrameStreamOpen
+                    | ShellFileKind::FrameCommit
+                    | ShellFileKind::FrameStreamClose,
+                ..
+            }) => SHELL_FRAME_REVISION,
+            _ => 8,
+        }
+    }
+
     fn verify(self, grant: ContentGrant, sequence: u64, b: &[u8]) -> Result<()> {
         let e = grant.connection_epoch;
         let ok = match self {
             Self::Submitted(h) => {
-                decode_shell_file_submitted_at_revision(b, 8).map_err(codec)?
+                decode_shell_file_submitted_at_revision(b, self.layout()).map_err(codec)?
                     == ShellFileSubmitted {
                         submission_id: h.submission_id,
                         candidate_kind: h.kind,
                     }
             }
-            Self::Welcome => {
+            Self::Frame(notice) => notice.matches(grant, b)?,
+            Self::Welcome(mode) => {
                 let w = decode_shell_file_negotiated(b).map_err(codec)?.welcome;
-                (w.connection_epoch, w.selected_revision, w.capabilities) == (e, 18, 0x0800_0783)
+                (w.connection_epoch, w.selected_revision, w.capabilities)
+                    == (e, 18, mode.hello().required_capabilities | 2)
             }
             Self::Allocation => {
                 let a = decode_shell_file_allocation_result(b).map_err(codec)?;
@@ -173,6 +229,8 @@ struct Journal {
     wire: Wire,
     grant: ContentGrant,
     sequence: u64,
+    mode: Mode,
+    drawn: u64,
     retired: u64,
     returned: u64,
 }
@@ -186,9 +244,13 @@ impl Journal {
             let kind = if bytes.starts_with(b"ST1") {
                 None
             } else {
-                let h = decode_shell_file_record(&bytes, ShellFileClass::Event)
-                    .map_err(codec)?
-                    .header;
+                let h = decode_shell_file_record_at_revision(
+                    &bytes,
+                    ShellFileClass::Event,
+                    expected.layout(),
+                )
+                .map_err(codec)?
+                .header;
                 check(
                     (h.connection_epoch, h.sequence) == (epoch, self.sequence),
                     "event identity",
@@ -202,19 +264,8 @@ impl Journal {
                 }
                 Some(ShellFileKind::ResourceReleased) => {
                     let n = self.returned + 1;
-                    let r = decode_shell_file_resource_released(&bytes).map_err(codec)?;
-                    check(
-                        n <= self.retired
-                            && r == transaction(
-                                n + 2,
-                                ShellContentRecord::ResourceReleased(ContentResourceReleased {
-                                    grant: self.grant,
-                                    resource: resource(n),
-                                    reason: 0,
-                                }),
-                            ),
-                        "unexpected resource return",
-                    )?;
+                    self.mode
+                        .check_return(self.grant, n, self.retired, &bytes)?;
                     self.returned = n;
                     matches!(expected, Expect::Returns) && self.retired == n
                 }
@@ -247,6 +298,11 @@ pub struct Panel {
 impl Panel {
     /// The caller supplies a trusted test role path and equal connection and grant epochs.
     pub fn connect(path: &Path, epoch: u64) -> Result<Self> {
+        Self::connect_with_mode(path, epoch, Mode::Transfers)
+    }
+
+    /// Select a single profile before authentication. A mismatch closes the connection.
+    pub fn connect_with_mode(path: &Path, epoch: u64, mode: Mode) -> Result<Self> {
         check(
             path.is_absolute() && path.file_name().is_some() && epoch != 0,
             "role path or epoch",
@@ -259,12 +315,17 @@ impl Panel {
             wire: Wire::connect(path)?,
             grant,
             sequence: 0,
+            mode,
+            drawn: 0,
             retired: 0,
             returned: 0,
         };
         let h = header(epoch, 1, ShellFileKind::Negotiate);
-        journal.submit(h, encode_shell_file_negotiate(h, HELLO).map_err(codec)?)?;
-        journal.expect(Expect::Welcome)?;
+        journal.submit(
+            h,
+            encode_shell_file_negotiate(h, mode.hello()).map_err(codec)?,
+        )?;
+        journal.expect(Expect::Welcome(mode))?;
         let stream = journal.wire.stream(path)?;
         let h = header(epoch, 2, ShellFileKind::AllocationRequest);
         let request = ContentAllocationRequest {
@@ -303,13 +364,17 @@ impl Panel {
         })
     }
 
-    /// Returns only after producer release and acknowledgement of retirement.
+    /// Wait for source release, then either submit retirement or present the retained scene.
     /// The destination may still have a reader.
     pub fn draw(mut self, pixels: &[u8]) -> Result<Self> {
         check(pixels.len() == FRAME_BYTES, "frame length")?;
         let j = &mut self.journal;
         let epoch = j.grant.connection_epoch;
-        let n = j.retired + 1;
+        let n = j.drawn + 1;
+        check(
+            j.mode != Mode::RetainedPair || n <= 2,
+            "two retained frames only",
+        )?;
         check(n <= u32::MAX as u64, "frame limit")?;
         j.wire.until = Instant::now() + WAIT;
         j.wire.write(self.control, &offer(epoch, n))?;
@@ -317,6 +382,11 @@ impl Panel {
         send(&mut self.stream, n, pixels, j.wire.until)?;
         j.expect(Expect::Status(n))?;
         j.expect(Expect::Release(n))?;
+        j.drawn = n;
+        if j.mode == Mode::RetainedPair {
+            j.present(n)?;
+            return Ok(self);
+        }
         let h = header(epoch, n + 2, ShellFileKind::ResourceRetire);
         let retire = ShellContentRecord::ResourceRetire(ContentResourceRetire {
             grant: j.grant,
@@ -330,10 +400,14 @@ impl Panel {
         Ok(self)
     }
 
-    /// Wait for the independent resource returns. Keep the grant alive until drop.
+    /// Wait for all retirements. In retained mode the second image stays live until drop.
     pub fn collect(mut self) -> Result<Self> {
         let j = &mut self.journal;
         j.wire.until = Instant::now() + WAIT;
+        check(
+            j.mode != Mode::RetainedPair || j.drawn == 2,
+            "incomplete retained pair",
+        )?;
         if j.returned < j.retired {
             j.expect(Expect::Returns)?;
         }
