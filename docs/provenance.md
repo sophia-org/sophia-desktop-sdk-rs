@@ -1,5 +1,14 @@
 # Provenance
 
+## Private panel fixture, 2026-12-29
+
+Sophia's signed development commit
+`132b02ee16519312307945c99288dfd2189ab67d` supplies
+`crates/sophia-session/tests/support/private-panel-pt3.kdl` and its
+four `.tsv` records. The copies in `spec/` and `spec/golden/` describe
+one disposable Linux test. Both SDKs check the same bytes. The fixture
+has no public allocation and does not change the shell contract.
+
 ## Application pixels v2, 2026-12-27
 
 The signed Sophia tree `cf7f6583a7d42b82c7577210e2c83d47f9c3cf8d`
