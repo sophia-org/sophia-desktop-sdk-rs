@@ -191,12 +191,25 @@ impl Writer {
 
     /// Consume the next whole response. Only Released restores write credit.
     pub fn receipt(&mut self, bytes: &[u8]) -> Result<Receipt> {
-        let previous = std::mem::replace(&mut self.phase, Phase::Abandoned);
         self.sequence = self.sequence.checked_add(1).ok_or(Error::Exhausted)?;
-        let seq = self.sequence;
+        self.phase.receipt(self.sequence, bytes)
+    }
+}
+
+impl Phase {
+    fn receipt(&mut self, seq: u64, bytes: &[u8]) -> Result<Receipt> {
+        let previous = std::mem::replace(self, Phase::Abandoned);
         let (next, receipt) = match previous {
             Phase::Request(frame) if bytes == frame.request(seq) => {
                 (Phase::Status(frame), Receipt::Requested)
+            }
+            Phase::Request(frame)
+                if frame.status(seq, bytes, true).map_err(|_| Error::Invalid)? =>
+            {
+                (
+                    Phase::Release(frame, true),
+                    Receipt::Outcome { cancelled: true },
+                )
             }
             Phase::Status(frame) => {
                 let cancelled = !frame.accepted(seq, bytes).map_err(|_| Error::Invalid)?;
@@ -213,7 +226,11 @@ impl Writer {
             }
             _ => return Err(Error::Invalid),
         };
-        self.phase = next;
+        *self = next;
         Ok(receipt)
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/support/pull.rs"]
+mod tests;

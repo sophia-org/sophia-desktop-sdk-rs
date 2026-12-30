@@ -1,5 +1,5 @@
 //! Keep event acknowledgments independent from the single source loan.
-//! No retry of a failed offer. Only a checked SP1R permits another paint.
+//! Only a checked SP1R permits another paint after cancellation.
 use crate::colour::{Action, Controls};
 use crate::setup::{Active, Result, RoleFiles, log_configure, prepare};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -29,6 +29,8 @@ pub(super) fn run(client: Client, names: &Namespace) -> Result<()> {
         controls: Controls::default(),
         frame: 0,
         redraw: true,
+        cancelled: false,
+        retry_at: None,
         ack: false,
         closing: false,
         deadline: None,
@@ -45,6 +47,8 @@ struct Window {
     latest: Configure,
     frame: u64,
     redraw: bool,
+    cancelled: bool,
+    retry_at: Option<Instant>,
     ack: bool,
     closing: bool,
     deadline: Option<Instant>,
@@ -60,6 +64,10 @@ impl Window {
     }
 
     fn draw(&mut self) -> Result<()> {
+        if self.retry_at.is_some_and(|at| Instant::now() < at) {
+            return Ok(());
+        }
+        self.retry_at = None;
         if self.closing || self.ack || !self.redraw || !self.active.writer.free() {
             return Ok(());
         }
@@ -180,6 +188,7 @@ impl Window {
                 {
                     Receipt::Requested => self.read(file)?,
                     Receipt::Outcome { cancelled } => {
+                        self.cancelled = cancelled;
                         let outcome = if cancelled { "Cancelled" } else { "Accepted" };
                         event!("COLOUR outcome frame={} result={outcome}", self.frame);
                         self.read(file)?;
@@ -191,6 +200,10 @@ impl Window {
                             self.frame
                         );
                         self.deadline = None;
+                        if self.cancelled {
+                            self.redraw = true;
+                            self.retry_at = Some(Instant::now() + Duration::from_millis(500));
+                        }
                     }
                 }
             }
@@ -236,6 +249,7 @@ impl Window {
             ];
             let timeout = self
                 .deadline
+                .or(self.retry_at)
                 .map(|t| Timespec::try_from(t.saturating_duration_since(Instant::now())))
                 .transpose()?;
             match poll(&mut fds, timeout.as_ref()) {

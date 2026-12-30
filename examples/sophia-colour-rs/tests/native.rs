@@ -759,8 +759,11 @@ fn finish(
             "outcome frame=1 result=Cancelled",
             "released frame=1",
             "frame=2 configure=13",
-            "outcome frame=2 result=Accepted",
+            "outcome frame=2 result=Cancelled",
             "released frame=2",
+            "frame=3 configure=13",
+            "outcome frame=3 result=Accepted",
+            "released frame=3",
             "retired window=161",
         ] {
             assert!(log.contains(needle), "{log}");

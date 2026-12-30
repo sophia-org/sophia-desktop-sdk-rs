@@ -1,4 +1,13 @@
 # Provenance
+## Cancellation before a copy request, 2026-12-30
+
+Signed Sophia commit `02eed2f3ee538e98479a33cb91deff9e76241b64` supplies
+the updated private pixel pull contract, layout and window cancellation
+fixture. A waiting offer can be cancelled before a copy request. The client
+must match the zero-byte cancellation status and the source return to the
+same loan and confirm the offer write before reusing the source. A timeout
+or transport error cannot authorize reuse. The Colour example coalesces
+redraws and waits 500 ms after cancellation before offering a new frame.
 
 ## Matched native 9P intake, 2026-12-30
 

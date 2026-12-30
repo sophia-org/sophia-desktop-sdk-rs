@@ -1,5 +1,5 @@
 //! Protected single-panel source. Only the attached bar can opt in. The
-//! connection keeps the source from one complete offer through Q/status/R.
+//! connection keeps the source from one complete offer through status and matching return.
 use super::{FileWire, O_RDWR, connect::open_fixed};
 use crate::{ShellClientError as Error, ShellConnection};
 use sophia_9p_client::pipeline::Reply;
@@ -20,7 +20,7 @@ pub(super) enum Phase {
     Filling,
     Request(Frame),
     Status(Frame),
-    Release(Frame),
+    Release(Frame, bool),
     Released,
 }
 pub(super) struct Panel {
@@ -82,13 +82,13 @@ fn matches_binding(
 
 impl Phase {
     pub(super) fn status(&mut self, seq: u64, record: &[u8]) -> Result<(), Error> {
-        let Phase::Status(frame) = *self else {
-            return Err(INVALID);
+        *self = match *self {
+            Phase::Request(frame) if frame.status(seq, record, true)? => {
+                Phase::Release(frame, true)
+            }
+            Phase::Status(frame) if frame.accepted(seq, record)? => Phase::Release(frame, false),
+            _ => return Err(INVALID),
         };
-        if !frame.accepted(seq, record)? {
-            return Err(INVALID);
-        }
-        *self = Phase::Release(frame);
         Ok(())
     }
     fn notice(&mut self, last: u64, record: &[u8]) -> Result<u64, Error> {
@@ -98,7 +98,9 @@ impl Phase {
         }
         *self = match *self {
             Phase::Request(frame) if record == frame.request(seq) => Phase::Status(frame),
-            Phase::Release(frame) if record == frame.release(seq) => Phase::Released,
+            Phase::Release(frame, cancelled) if record == frame.return_loan(seq, cancelled) => {
+                Phase::Released
+            }
             _ => return Err(INVALID),
         };
         Ok(seq)

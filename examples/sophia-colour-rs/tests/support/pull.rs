@@ -66,7 +66,12 @@ pub(super) fn exercise(
     if matches!(case, Case::Escape | Case::TooLarge) {
         return owner;
     }
-    for (n, serial, w, h) in [(1u64, 11, 540u32, 352u32), (2, 13, 300, 150)] {
+    let mut earliest = None;
+    for (n, serial, w, h) in [
+        (1u64, 11, 540u32, 352u32),
+        (2, 13, 300, 150),
+        (3, 13, 300, 150),
+    ] {
         let size = u64::from(w) * u64::from(h) * 4;
         let offer = packet(
             b'O',
@@ -74,18 +79,25 @@ pub(super) fn exercise(
             &[w, h, w * 4, 1, 0, 0, w, h],
         );
         owner.write(frames, &offer, None);
+        if let Some(at) = earliest.take() {
+            assert!(std::time::Instant::now() >= at, "immediate retry");
+        }
         let mut image = vec![0; size as usize];
         owner.file.read_exact_at(&mut image, 0).unwrap();
         assert!(image.chunks_exact(4).all(|p| p == RED));
-        let seq = n * 3;
-        owner.reply(
-            frames,
-            &packet(
-                b'Q',
-                &[seq - 2, n, 1, n],
-                &[0, 0, w, h, size as u32, 0, 0, 0],
-            ),
-        );
+        // The last cancellation gets no Q and no input to provoke another draw.
+        let early = n == 2;
+        let seq = n * 3 - u64::from(n >= 2);
+        if !early {
+            owner.reply(
+                frames,
+                &packet(
+                    b'Q',
+                    &[seq - 2, n, 1, n],
+                    &[0, 0, w, h, size as u32, 0, 0, 0],
+                ),
+            );
+        }
         if case == Case::Logout {
             owner.reply(frames, &packet(b'R', &[seq - 1, n, 1, n, 0, 0, 0, 0], &[]));
             return owner;
@@ -111,6 +123,7 @@ pub(super) fn exercise(
                 },
             );
         }
+        let cancelled = cancelled || early;
         let reason = if cancelled { 11 } else { 0 };
         let status = encode_shell_file_resource_status(
             ShellFileHeader {
@@ -139,6 +152,9 @@ pub(super) fn exercise(
         )
         .unwrap();
         owner.reply(frames, &status);
+        if cancelled {
+            earliest = Some(std::time::Instant::now() + Duration::from_millis(500));
+        }
         owner.reply(
             frames,
             &packet(b'R', &[seq, n, 1, n, 0, 0, 0, reason.into()], &[]),

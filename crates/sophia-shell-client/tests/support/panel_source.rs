@@ -71,26 +71,7 @@ fn exact_bar_only() {
 #[test]
 fn status_and_release_are_distinct_ordered_receipts() {
     let frame = BINDING.frame(6, RESOURCE);
-    let status = encode_shell_file_resource_status(
-        ShellFileHeader {
-            kind: ShellFileKind::ResourceStatus,
-            connection_epoch: 41,
-            submission_id: 0,
-            sequence: 104,
-        },
-        &ShellFileTransactionRecord {
-            transaction: TransactionId::from_raw(6),
-            record: ShellContentRecord::ResourceStatus(ContentResourceStatus {
-                grant: GRANT,
-                resource: RESOURCE,
-                status: 2,
-                reason: 0,
-                next_ordinal: 0,
-                admitted_bytes: 1366 * 38 * 4,
-            }),
-        },
-    )
-    .unwrap();
+    let status = status(false);
     let mut phase = Phase::Request(frame);
     assert!(phase.status(104, &status).is_err());
     let q = frame.request(101);
@@ -132,4 +113,47 @@ fn stream_cannot_rebind_the_grant() {
     let mut other = key;
     other.grant.connection_epoch += 1;
     assert!(!matches_binding(BINDING, 7, &open(other)));
+}
+
+fn status(cancelled: bool) -> Vec<u8> {
+    encode_shell_file_resource_status(
+        ShellFileHeader {
+            kind: ShellFileKind::ResourceStatus,
+            connection_epoch: 41,
+            submission_id: 0,
+            sequence: 104,
+        },
+        &ShellFileTransactionRecord {
+            transaction: TransactionId::from_raw(6),
+            record: ShellContentRecord::ResourceStatus(ContentResourceStatus {
+                grant: GRANT,
+                resource: RESOURCE,
+                status: if cancelled { 4 } else { 2 },
+                reason: if cancelled { 11 } else { 0 },
+                next_ordinal: 0,
+                admitted_bytes: if cancelled { 0 } else { 1366 * 38 * 4 },
+            }),
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn before_request_only_matching_cancellation_then_return_settles() {
+    let frame = BINDING.frame(6, RESOURCE);
+    let cancel = status(true);
+    let mut phase = Phase::Request(frame);
+    assert!(phase.status(103, &cancel).is_err());
+    assert!(
+        Phase::Request(BINDING.frame(7, RESOURCE))
+            .status(104, &cancel)
+            .is_err()
+    );
+    phase.status(104, &cancel).unwrap();
+    assert!(phase.status(104, &cancel).is_err());
+    assert!(phase.notice(104, &frame.request(105)).is_err());
+    assert!(phase.notice(104, &frame.release(105)).is_err());
+    assert!(phase.notice(104, &frame.return_loan(106, true)).is_err());
+    phase.notice(104, &frame.return_loan(105, true)).unwrap();
+    assert!(matches!(phase, Phase::Released));
 }
