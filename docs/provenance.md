@@ -1,20 +1,19 @@
 # Provenance
 
-## Private shell pixel intake, 2026-12-30
+## Matched native 9P intake, 2026-12-30
 
-Signed Sophia commit `e2c14750f47f70ba1d475ad595494a1746f32055` supplies
-`docs/sophia-shell-pull-v1.md`, `protocol/sophia-shell-pull-v1.kdl`
-and `protocol/golden/sophia-shell-pull-v1.tsv`. The byte-for-byte copies
-in `spec/` and `spec/golden/` are pinned in `spec/SHA256SUMS`.
-Only the opt-in Linux test producer selects revision 19. The retained
-variant uses the existing frame transaction fixtures.
+Signed Sophia commit `ca07db0c4d87b79c17188c9fb5181b26fa77c8b5` supplies
+`docs/sophia-pixel-pull-v1.md`, `docs/sophia-shell-pull-v1.md`, their
+matching layouts under `protocol/`, and the shell and window pull
+fixtures under `protocol/golden/`. The byte-for-byte copies in `spec/`
+and `spec/golden/` are pinned in `spec/SHA256SUMS`.
 
-
-Signed Sophia commit `b04db9107ac5b88bd872a31610a588b75c03602e` adds the
-shared binding in `docs/sophia-pixel-pull-v1.md`, its matching KDL
-and `protocol/golden/sophia-window-pull-v1.tsv`. The two fixtures use
-the same pixel records. The window example checks the codec independently
-of window creation and the application login.
+The matched Linux profile selects revision 19 for native windows,
+the bar and the launcher. The launch owner supplies a fixed source.
+Each producer must wait for the matching return before writing it
+again. Resource acceptance and source return do not prove presentation.
+The bar uses retained frame transactions. The launcher keeps its
+allocation, focus and catalog rules across the new transport.
 
 ## Retained frames over shell transfers, 2026-12-29
 
