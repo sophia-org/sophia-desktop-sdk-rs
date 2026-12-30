@@ -17,8 +17,19 @@ use std::{
     time::{Duration, Instant},
 };
 mod frames;
-mod records;
-use records::Binding;
+use sophia_shell_protocol::pixel_records::Binding;
+fn panel_binding(profile: Profile, grant: ContentGrant) -> Binding {
+    Binding {
+        prefix: profile.prefix,
+        grant,
+        channel: grant.connection_epoch,
+        allocation: ALLOCATION,
+        output: OUTPUT,
+        width: WIDTH,
+        height: HEIGHT,
+    }
+}
+
 mod wire;
 use wire::Wire;
 
@@ -155,7 +166,7 @@ impl Expect {
 
     fn verify(self, profile: Profile, grant: ContentGrant, sequence: u64, b: &[u8]) -> Result<()> {
         let e = grant.connection_epoch;
-        let frame = |n| Binding::panel(profile, grant).frame(n, resource(n));
+        let frame = |n| panel_binding(profile, grant).frame(n, resource(n));
         let ok = match self {
             Self::Submitted(h) => {
                 decode_shell_file_submitted_at_revision(b, self.layout()).map_err(codec)?
@@ -195,7 +206,7 @@ impl Expect {
                     && (r.scale_generation, r.scale_numerator, r.scale_denominator) == (1, 1, 1)
             }
             Self::Request(n) => b == frame(n).request(sequence),
-            Self::Status(n) => frame(n).accepted(sequence, b)?,
+            Self::Status(n) => frame(n).accepted(sequence, b).map_err(codec)?,
             Self::Release(n) => b == frame(n).release(sequence),
             Self::Returns => false,
         };
@@ -352,7 +363,7 @@ impl Panel {
         journal.expect(Expect::Allocation)?;
         let control = journal.wire.control(profile.file)?;
         check(
-            journal.wire.discover(control)? == Binding::panel(profile, grant).discovery(1),
+            journal.wire.discover(control)? == panel_binding(profile, grant).discovery(1),
             "discovery",
         )?;
         Ok(Self {
@@ -379,7 +390,7 @@ impl Panel {
         )?;
         check(n <= u32::MAX as u64, "frame limit")?;
         j.wire.until = Instant::now() + WAIT;
-        let frame = Binding::panel(j.profile, j.grant).frame(n, resource(n));
+        let frame = panel_binding(j.profile, j.grant).frame(n, resource(n));
         j.wire.write(self.control, &frame.offer(1))?;
         j.expect(Expect::Request(n))?;
         match (&mut self.stream, pixels) {

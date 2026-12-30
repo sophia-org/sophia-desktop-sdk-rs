@@ -3,7 +3,7 @@ use super::*;
 
 fn window() -> Binding {
     Binding {
-        profile: SP1,
+        prefix: SP1.prefix,
         grant: ContentGrant {
             connection_epoch: 41,
             content_grant_epoch: 42,
@@ -31,7 +31,7 @@ const IMAGE: ContentResourceId = ContentResourceId {
 fn window_and_panel_match_only_their_own_full_records() {
     let window = window();
     let upload = window.frame(2, IMAGE);
-    let bar = Binding::panel(
+    let bar = panel_binding(
         SP1,
         ContentGrant {
             connection_epoch: 41,
@@ -114,7 +114,7 @@ fn window_status_binds_the_event_and_the_resource() {
     assert!(frame.accepted(5, &status).unwrap());
     assert!(!frame.accepted(4, &status).unwrap());
     assert!(
-        !Binding::panel(SP1, binding.grant)
+        !panel_binding(SP1, binding.grant)
             .frame(2, IMAGE)
             .accepted(5, &status)
             .unwrap()

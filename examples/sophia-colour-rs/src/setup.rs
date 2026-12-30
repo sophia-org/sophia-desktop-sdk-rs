@@ -1,4 +1,4 @@
-//! Open the files and bind one fresh ring before any drawing.
+//! Open the files and bind one fresh source before any drawing.
 use rustix::{
     event::{PollFd, PollFlags, Timespec, poll},
     net::{self, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendFlags},
@@ -6,10 +6,15 @@ use rustix::{
 use sophia_9p_client::pipeline::IoBudget;
 use sophia_application_client::{
     Client, File, ResultData,
-    pixels::{Configure, Grant, SessionSource, Settings, Writer},
+    pixels::{Configure, SessionSource, Settings},
     protocol::{Body, Event, Record},
 };
 
+#[cfg(feature = "experimental-pixel-pull")]
+use sophia_application_client::pixels::pull::Writer;
+#[cfg(not(feature = "experimental-pixel-pull"))]
+use sophia_application_client::pixels::{Grant, Writer};
+#[cfg(not(feature = "experimental-pixel-pull"))]
 use sophia_shell_protocol::pixel_ring::{Family, Role, v2};
 use std::{
     error::Error,
@@ -90,6 +95,7 @@ impl RoleFiles {
         }
     }
 
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     pub fn send(&mut self, file: File, data: &[u8]) -> Result<()> {
         self.client
             .write_pixel(file, data)
@@ -144,6 +150,7 @@ impl RoleFiles {
         })
     }
 
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     fn retire(&mut self, window: u64) -> Result<()> {
         self.client.retire(window).map_err(|_| "Retire failed")?;
         self.expect(File::Main, ResultData::Written)?;
@@ -157,14 +164,17 @@ impl RoleFiles {
     }
 }
 
-// Never reset the ring's deadline when switching from one channel to the other.
-fn receive_source(channel: &OwnedFd, deadline: Instant) -> Result<([u8; 72], SessionSource)> {
+// Never reset the validation deadline when switching from one channel to the other.
+fn receive_source<const N: usize>(
+    channel: &OwnedFd,
+    deadline: Instant,
+) -> Result<([u8; N], SessionSource)> {
     let mut fds = [PollFd::new(channel, PollFlags::IN)];
     let until = Timespec::try_from(remaining(deadline)?)?;
     if poll(&mut fds, Some(&until))? != 1 || fds[0].revents() != PollFlags::IN {
         return Err("image source unavailable".into());
     }
-    let mut packet = [0u8; 72];
+    let mut packet = [0u8; N];
     let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
     let mut control = RecvAncillaryBuffer::new(&mut space);
     let received = net::recvmsg(
@@ -201,6 +211,7 @@ pub(super) struct Active {
     pub files: RoleFiles,
     pub window: u64,
     pub initial: Configure,
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     pub grant: Grant,
     pub writer: Writer,
     pub channel: OwnedFd,
@@ -211,12 +222,21 @@ pub(super) fn prepare(
     names: &sophia_namespace_client::Namespace,
 ) -> Result<Option<Active>> {
     let stop = files.deadline;
+    #[cfg(feature = "experimental-pixel-pull")]
+    files
+        .client
+        .select_pull()
+        .map_err(|_| "pull choice refused")?;
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     files
         .client
         .accept_stall_and_session_loss_v2()
         .map_err(|_| "v2 choice refused")?;
     files.open(File::PixelChannel)?;
     let record = files.pixel(File::PixelChannel)?;
+    #[cfg(feature = "experimental-pixel-pull")]
+    let settings = Settings::pull(&record).map_err(|_| "invalid channel")?;
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     let settings =
         Settings::accept_stall_and_session_loss_v2(&record).map_err(|_| "invalid channel")?;
     let c = settings.channel();
@@ -224,7 +244,13 @@ pub(super) fn prepare(
     let validation = Duration::from_millis(c.validation_timeout_ms.into());
     files.deadline = stop.min(Instant::now() + Duration::from_millis(c.hello_timeout_ms.into()));
     let channel = names.image_channel(sophia_application_client::PATH, endpoint)?;
+    #[cfg(feature = "experimental-pixel-pull")]
+    let hello = settings
+        .pull_hello(&files.client, std::os::fd::AsFd::as_fd(&channel))
+        .map_err(|_| "wrong image peer")?;
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     let capacity = c.max_slot_bytes;
+    #[cfg(not(feature = "experimental-pixel-pull"))]
     let hello = settings.hello();
     if net::send(&channel, &hello, SendFlags::NOSIGNAL | SendFlags::DONTWAIT)? != hello.len() {
         return Err("incomplete Hello".into());
@@ -237,45 +263,63 @@ pub(super) fn prepare(
     let config = files.create()?;
     log_configure(config);
     let window = config.window;
-    let Ok(request) = grant.request_max(config, 7, 3) else {
-        event!("COLOUR close reason=outside_grant");
-        files.retire(window)?;
-        return Ok(None);
+    #[cfg(feature = "experimental-pixel-pull")]
+    let writer = {
+        files.deadline = stop.min(Instant::now() + validation);
+        let (packet, source) = receive_source::<88>(&channel, files.deadline)?;
+        let file = File::PixelPull(window);
+        files.open(file)?;
+        let discovery = files.pixel(file)?;
+        let writer = grant
+            .bind_pull(&files.client, config, &packet, &discovery, source)
+            .map_err(|e| format!("pull bind: {e:?}"))?;
+        files.deadline = stop;
+        writer
     };
-    let ring = File::PixelRing(window);
-    let frames = File::Frames(window);
-    files.open(ring)?;
-    files.open(frames)?;
-    event!("COLOUR request slots=3 capacity={capacity}");
-    let started = Instant::now();
-    files.deadline = stop.min(started + validation);
-    files.send(ring, &request.encode())?;
-    // A source delivered first stays queued. A refused request owes no fd.
-    let granted = files.pixel(ring)?;
-    if !matches!(
-        v2::Record::decode(Role::Application, Family::Event, &granted),
-        Ok(v2::Record::RingGranted(_))
-    ) {
-        return Err("ring grant refused".into());
-    }
-    let (record, source) = receive_source(&channel, files.deadline)?;
-    let (pending, mapped) = request
-        .bind_source(&granted, &record, source)
-        .map_err(|e| format!("bind: {e:?}"))?;
-    files.send(ring, &mapped)?;
-    let writer = pending
-        .ready(&files.pixel(ring)?)
-        .map_err(|_| "ring not ready")?;
-    files.deadline = stop;
+    #[cfg(not(feature = "experimental-pixel-pull"))]
+    let writer = {
+        let Ok(request) = grant.request_max(config, 7, 3) else {
+            event!("COLOUR close reason=outside_grant");
+            files.retire(window)?;
+            return Ok(None);
+        };
+        let ring = File::PixelRing(window);
+        let frames = File::Frames(window);
+        files.open(ring)?;
+        files.open(frames)?;
+        event!("COLOUR request slots=3 capacity={capacity}");
+        let started = Instant::now();
+        files.deadline = stop.min(started + validation);
+        files.send(ring, &request.encode())?;
+        // A source delivered first stays queued. A refused request owes no fd.
+        let granted = files.pixel(ring)?;
+        if !matches!(
+            v2::Record::decode(Role::Application, Family::Event, &granted),
+            Ok(v2::Record::RingGranted(_))
+        ) {
+            return Err("ring grant refused".into());
+        }
+        let (record, source) = receive_source::<72>(&channel, files.deadline)?;
+        let (pending, mapped) = request
+            .bind_source(&granted, &record, source)
+            .map_err(|e| format!("bind: {e:?}"))?;
+        files.send(ring, &mapped)?;
+        let writer = pending
+            .ready(&files.pixel(ring)?)
+            .map_err(|_| "ring not ready")?;
+        files.deadline = stop;
 
-    event!(
-        "COLOUR ring ready_usec={} capacity={capacity}",
-        started.elapsed().as_micros()
-    );
+        event!(
+            "COLOUR ring ready_usec={} capacity={capacity}",
+            started.elapsed().as_micros()
+        );
+        writer
+    };
     Ok(Some(Active {
         files,
         window,
         initial: config,
+        #[cfg(not(feature = "experimental-pixel-pull"))]
         grant,
         writer,
         channel,

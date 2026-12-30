@@ -1,11 +1,11 @@
 //! Fixed full-frame records. Only local, already admitted dimensions and
 //! identities enter these encoders. Validate the entire expected record,
 //! including length, generation, sequence, rectangle and reserved fields.
-use super::*;
+use crate::{shell_files::*, *};
 
 #[derive(Clone, Copy)]
-pub(super) struct Binding {
-    pub profile: Profile,
+pub struct Binding {
+    pub prefix: [u8; 3],
     pub grant: ContentGrant,
     pub channel: u64,
     pub allocation: ContentAllocationId,
@@ -15,22 +15,10 @@ pub(super) struct Binding {
 }
 
 impl Binding {
-    pub fn panel(profile: Profile, grant: ContentGrant) -> Self {
-        Self {
-            profile,
-            grant,
-            channel: grant.connection_epoch,
-            allocation: ALLOCATION,
-            output: OUTPUT,
-            width: WIDTH,
-            height: HEIGHT,
-        }
-    }
-
     fn packet(self, kind: u8, words: &[u64], ints: &[u32]) -> Vec<u8> {
         let len = 32 + 8 * words.len() + 4 * ints.len();
         let mut out = Vec::with_capacity(len);
-        out.extend(self.profile.prefix);
+        out.extend(self.prefix);
         out.push(kind);
         out.extend((len as u32).to_le_bytes());
         out.extend(self.grant.connection_epoch.to_le_bytes());
@@ -73,7 +61,7 @@ impl Binding {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Frame {
+pub struct Frame {
     binding: Binding,
     number: u64,
     resource: ContentResourceId,
@@ -118,26 +106,43 @@ impl Frame {
         )
     }
 
-    pub fn accepted(self, sequence: u64, bytes: &[u8]) -> Result<bool> {
+    pub fn accepted(self, sequence: u64, bytes: &[u8]) -> Result<bool, ShellFilePayloadError> {
+        self.status(sequence, bytes, false)
+    }
+
+    pub fn status(
+        self,
+        sequence: u64,
+        bytes: &[u8],
+        cancelled: bool,
+    ) -> Result<bool, ShellFilePayloadError> {
         let grant = self.binding.grant;
-        let event = decode_shell_file_record(bytes, ShellFileClass::Event).map_err(codec)?;
+        let event = decode_shell_file_record(bytes, ShellFileClass::Event)
+            .map_err(ShellFilePayloadError::Envelope)?;
         let expected = ShellFileTransactionRecord {
             transaction: TransactionId::from_raw(self.number),
             record: ShellContentRecord::ResourceStatus(ContentResourceStatus {
                 grant,
                 resource: self.resource,
-                status: 2,
-                reason: 0,
+                status: if cancelled { 4 } else { 2 },
+                reason: if cancelled {
+                    ContentReason::Cancelled as u16
+                } else {
+                    0
+                },
                 next_ordinal: 0,
-                admitted_bytes: self.extent(),
+                admitted_bytes: if cancelled { 0 } else { self.extent() },
             }),
         };
         Ok(event.header.connection_epoch == grant.connection_epoch
             && event.header.sequence == sequence
-            && decode_shell_file_resource_status(bytes).map_err(codec)? == expected)
+            && decode_shell_file_resource_status(bytes)? == expected)
     }
 
     pub fn release(self, sequence: u64) -> Vec<u8> {
+        self.return_loan(sequence, false)
+    }
+    pub fn return_loan(self, sequence: u64, cancelled: bool) -> Vec<u8> {
         self.binding.packet(
             b'R',
             &[
@@ -148,7 +153,11 @@ impl Frame {
                 0,
                 0,
                 0,
-                0,
+                if cancelled {
+                    ContentReason::Cancelled as u64
+                } else {
+                    0
+                },
             ],
             &[],
         )

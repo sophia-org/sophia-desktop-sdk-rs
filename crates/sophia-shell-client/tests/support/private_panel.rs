@@ -146,13 +146,8 @@ fn pinned_session_examples_match_every_control_byte() {
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect();
         let accepts = |profile, record: &[u8]| match tag {
-            "ST1D" => Binding::panel(profile, grant).discovery(1) == record,
-            "ST1O" => {
-                Binding::panel(profile, grant)
-                    .frame(1, resource(1))
-                    .offer(1)
-                    == record
-            }
+            "ST1D" => panel_binding(profile, grant).discovery(1) == record,
+            "ST1O" => panel_binding(profile, grant).frame(1, resource(1)).offer(1) == record,
             "ST1Q" => Expect::Request(1).verify(profile, grant, 9, record).is_ok(),
             "ST1R" => Expect::Release(1)
                 .verify(profile, grant, 11, record)
