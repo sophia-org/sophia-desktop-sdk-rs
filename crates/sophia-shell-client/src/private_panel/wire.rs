@@ -31,9 +31,12 @@ fn open(pipe: &mut Pipeline, root: Fid, name: &[u8], mode: u32, until: Instant) 
 }
 
 impl Wire {
-    pub fn connect(path: &Path) -> Result<Self> {
+    pub fn connect(path: &Path, verified: Option<UnixStream>) -> Result<Self> {
         let until = Instant::now() + WAIT;
-        let mut pipe = Pipeline::connect(path, Default::default(), WAIT)?;
+        let mut pipe = match verified {
+            Some(role) => Pipeline::over(role, Default::default(), WAIT)?,
+            None => Pipeline::connect(path, Default::default(), WAIT)?,
+        };
         let (tag, auth) = pipe.auth(b"", b"")?;
         check(matches!(pipe.wait(tag, until)?, Reply::Auth(_)), "auth")?;
         let (tag, root) = pipe.attach_with_afid(auth, b"", b"")?;

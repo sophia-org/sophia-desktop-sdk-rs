@@ -315,3 +315,40 @@ fn pull_status_and_release_have_separate_ordered_checks() {
 #[cfg(feature = "experimental-panel-pull")]
 #[path = "private_panel_window.rs"]
 mod window;
+
+#[cfg(all(feature = "experimental-panel-pull", target_arch = "x86_64"))]
+#[test]
+fn invalid_relay_refuses_before_version() {
+    use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+    use std::{
+        fs::File,
+        os::{
+            fd::AsRawFd,
+            unix::net::{UnixDatagram, UnixListener},
+        },
+    };
+    let source = File::from(memfd_create("panel", MemfdFlags::ALLOW_SEALING).unwrap());
+    source.set_len(FRAME_BYTES as u64).unwrap();
+    fcntl_add_seals(
+        &source,
+        SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
+    )
+    .unwrap();
+    let (bad, _peer) = UnixDatagram::pair().unwrap();
+    let path = std::env::temp_dir().join(format!("sp1-refusal-{}.sock", std::process::id()));
+    let listener = UnixListener::bind(&path).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let connect =
+        |relay| PullPanel::connect_protected(&path, 1, Mode::Transfers, source.as_raw_fd(), relay);
+    let alias = connect(source.as_raw_fd());
+    let invalid = connect(bad.as_raw_fd());
+    std::fs::remove_file(&path).unwrap();
+    assert!(alias.is_err() && invalid.is_err());
+    let (mut role, _) = listener.accept().unwrap();
+    role.set_nonblocking(true).unwrap();
+    assert_eq!(role.read(&mut [0]).unwrap(), 0);
+    assert_eq!(
+        listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}

@@ -46,3 +46,7 @@ impl PullSource {
         self.0.paint(pixel);
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+#[path = "pull_peer.rs"]
+mod peer;

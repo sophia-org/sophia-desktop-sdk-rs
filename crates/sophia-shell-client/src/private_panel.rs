@@ -282,10 +282,16 @@ impl Panel {
 
     /// Select a single profile before authentication. A mismatch closes the connection.
     pub fn connect_with_mode(path: &Path, epoch: u64, mode: Mode) -> Result<Self> {
-        Self::open(path, epoch, mode, ST1)
+        Self::open(path, epoch, mode, ST1, None)
     }
 
-    fn open(path: &Path, epoch: u64, mode: Mode, profile: Profile) -> Result<Self> {
+    fn open(
+        path: &Path,
+        epoch: u64,
+        mode: Mode,
+        profile: Profile,
+        verified: Option<UnixStream>,
+    ) -> Result<Self> {
         check(
             path.is_absolute() && path.file_name().is_some() && epoch != 0,
             "role path or epoch",
@@ -294,9 +300,10 @@ impl Panel {
             connection_epoch: epoch,
             content_grant_epoch: epoch,
         };
+        let protected = verified.is_some();
         let mut journal = Journal {
             profile,
-            wire: Wire::connect(path)?,
+            wire: Wire::connect(path, verified)?,
             grant,
             sequence: 0,
             mode,
@@ -310,7 +317,9 @@ impl Panel {
             encode_shell_file_negotiate(h, mode.hello(profile)).map_err(codec)?,
         )?;
         journal.expect(Expect::Welcome(mode))?;
-        journal.wire.check_peer()?;
+        if !protected {
+            journal.wire.check_peer()?;
+        }
         let stream = if profile == ST1 {
             Some(journal.wire.stream(path)?)
         } else {
@@ -420,6 +429,7 @@ impl Panel {
 pub struct PullPanel {
     panel: Panel,
     source: sophia_image_producer::PullSource,
+    _pins: Option<[std::os::fd::OwnedFd; 2]>,
 }
 
 #[cfg(feature = "experimental-panel-pull")]
@@ -427,8 +437,48 @@ impl PullPanel {
     pub fn connect(path: &Path, epoch: u64, mode: Mode, fd: i32) -> Result<Self> {
         const _: () = assert!(sophia_image_producer::PullSource::BYTES == FRAME_BYTES);
         let source = sophia_image_producer::PullSource::inherited(fd)?;
-        let panel = Panel::open(path, epoch, mode, SP1)?;
-        Ok(Self { panel, source })
+        let panel = Panel::open(path, epoch, mode, SP1, None)?;
+        Ok(Self {
+            panel,
+            source,
+            _pins: None,
+        })
+    }
+
+    /// Private guest fixture. The launch relay stays open and silent through exit.
+    #[cfg(target_arch = "x86_64")]
+    #[doc(hidden)]
+    pub fn connect_protected(
+        path: &Path,
+        epoch: u64,
+        mode: Mode,
+        fd: i32,
+        relay: i32,
+    ) -> Result<Self> {
+        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
+        use sophia_image_producer::PullSource;
+        use std::os::fd::AsFd;
+        check(
+            path.is_absolute() && epoch != 0 && relay >= 3 && relay != fd,
+            "protected launch",
+        )?;
+        let source = PullSource::inherited(fd)?;
+        let role = net::socket_with(
+            AddressFamily::UNIX,
+            SocketType::STREAM,
+            SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
+            None,
+        )?;
+        net::connect(&role, &SocketAddrUnix::new(path)?)?;
+        let pins =
+            PullSource::session_pins(role.as_fd(), relay, rustix::process::geteuid().as_raw())?;
+
+        let panel = Panel::open(path, epoch, mode, SP1, Some(UnixStream::from(role)))?;
+        Ok(Self {
+            panel,
+            source,
+            _pins: Some(pins),
+        })
     }
 
     /// Consuming self prevents reuse before both successful status and SP1R.
