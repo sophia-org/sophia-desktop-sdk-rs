@@ -31,6 +31,10 @@ Adds `sophia-lock-protocol`, the lock provider's experimental file contract
 codec (no client), and `Pipeline::write_secret` in `sophia-9p-client`, which zeroes
 every copy of a secret request it leaves behind. Both are additive.
 
+`sophia-isb`, `sophia-image-producer` and `sophia-shell-client` build on macOS,
+where creating an image or ring is refused, as in the C SDK. `sophia_isb::SealFlags`
+names the seals on every system; on Linux it is still `rustix`'s type.
+
 ## 0.2.0
 
 The SDK uses the file wire exclusively. The socket compatibility crate,
