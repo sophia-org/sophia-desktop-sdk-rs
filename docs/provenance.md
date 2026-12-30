@@ -2,7 +2,7 @@
 
 ## Host services files v1, 2026-12-29
 
-Signed Sophia revision `9ef2d3775efce768b4eb1aecd227c592114b6ced` supplies
+Signed Sophia revision `6f2c5a11607d328b62a109e66a231aaf4a910972` supplies
 `docs/sophia-service-files.md`, `protocol/sophia-service-files-v1.kdl` and
 `protocol/golden/sophia-service-files-v1.records`. The copies in `spec/` and
 `spec/golden/` are byte for byte the same, and `spec/SHA256SUMS` checks them.
