@@ -7,6 +7,8 @@ members = [
     "crates/sophia-text-protocol",
     "crates/sophia-broker-client",
     "crates/sophia-broker-protocol",
+    "crates/sophia-service-client",
+    "crates/sophia-service-protocol",
     "crates/sophia-portal-client",
     "crates/sophia-portal-protocol",
     "crates/sophia-admin-protocol",
