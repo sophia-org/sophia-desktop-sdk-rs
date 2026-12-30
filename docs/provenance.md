@@ -1,5 +1,21 @@
 # Provenance
 
+## Private shell pixel intake, 2026-12-30
+
+Signed Sophia commit `e2c14750f47f70ba1d475ad595494a1746f32055` supplies
+`docs/sophia-shell-pull-v1.md`, `protocol/sophia-shell-pull-v1.kdl`
+and `protocol/golden/sophia-shell-pull-v1.tsv`. The byte-for-byte copies
+in `spec/` and `spec/golden/` are pinned in `spec/SHA256SUMS`.
+Only the opt-in Linux test producer selects revision 19. The retained
+variant uses the existing frame transaction fixtures.
+
+
+Signed Sophia commit `b04db9107ac5b88bd872a31610a588b75c03602e` adds the
+shared binding in `docs/sophia-pixel-pull-v1.md`, its matching KDL
+and `protocol/golden/sophia-window-pull-v1.tsv`. The two fixtures use
+the same pixel records. The window example checks the codec independently
+of window creation and the application login.
+
 ## Retained frames over shell transfers, 2026-12-29
 
 Signed Sophia commit `fe8664e383cab950f199212535ed4488cb630150` supplies

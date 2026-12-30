@@ -23,6 +23,7 @@ rustix = { workspace = true, features = ["net", "fs"] }
 
 [features]
 experimental-panel-st1 = ["rustix/net", "rustix/process"]
+experimental-panel-pull = ["experimental-panel-st1", "sophia-image-producer/experimental-panel-pull"]
 
 [[example]]
 name = "private-panel-st1"

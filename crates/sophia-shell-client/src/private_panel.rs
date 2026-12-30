@@ -5,6 +5,8 @@
 //!
 //! Use a dedicated thread for these blocking operations. A failed operation
 //! consumes the owner and closes both sockets. Draw returns source custody.
+//! With experimental-panel-pull, PullPanel instead uses a single inherited
+//! launch source and exact private revision 19 with no stream.
 //! Collect confirms all destination returns. Neither proves presentation.
 use sophia_9p_records::Fid;
 use sophia_shell_protocol::{shell_files::*, *};
@@ -15,17 +17,37 @@ use std::{
     time::{Duration, Instant},
 };
 mod frames;
+mod records;
+use records::Binding;
 mod wire;
 use wire::Wire;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const WAIT: Duration = Duration::from_secs(5);
-const HELLO: ShellV1ClientHello = ShellV1ClientHello {
-    minimum_revision: 18,
-    maximum_revision: 18,
-    required_capabilities: 0x0800_0781,
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Profile {
+    revision: u16,
+    required: u64,
+    prefix: [u8; 3],
+    file: &'static [u8],
+}
+
+const ST1: Profile = Profile {
+    revision: 18,
+    required: 0x0800_0781,
+    prefix: *b"ST1",
+    file: b"pixel-transfer-v1",
 };
-/// The two choices are exact revision 18 profiles.
+
+#[cfg(feature = "experimental-panel-pull")]
+const SP1: Profile = Profile {
+    revision: 19,
+    required: 0x1000_0781,
+    prefix: *b"SP1",
+    file: b"pixel-pull-v1",
+};
+
+/// Each carrier has two exact profiles.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     /// Retire each upload immediately.
@@ -35,8 +57,12 @@ pub enum Mode {
 }
 
 impl Mode {
-    fn hello(self) -> ShellV1ClientHello {
-        let mut hello = HELLO;
+    fn hello(self, profile: Profile) -> ShellV1ClientHello {
+        let mut hello = ShellV1ClientHello {
+            minimum_revision: profile.revision,
+            maximum_revision: profile.revision,
+            required_capabilities: profile.required,
+        };
         if self == Self::RetainedPair {
             hello.required_capabilities |= SHELL_FRAME_CAPABILITY;
         }
@@ -78,7 +104,7 @@ fn check(ok: bool, why: &'static str) -> Result<()> {
     if ok { Ok(()) } else { Err(why.into()) }
 }
 fn codec(e: impl std::fmt::Debug) -> String {
-    format!("ST1 shell codec: {e:?}")
+    format!("panel shell codec: {e:?}")
 }
 fn resource(id: u64) -> ContentResourceId {
     ContentResourceId { id, generation: 1 }
@@ -96,36 +122,6 @@ fn transaction(id: u64, record: ShellContentRecord) -> ShellFileTransactionRecor
         transaction: TransactionId::from_raw(1_000_000 + id),
         record,
     }
-}
-
-fn packet(magic: &[u8; 4], words: &[u64], ints: &[u32]) -> Vec<u8> {
-    let len = 8 + 8 * words.len() + 4 * ints.len();
-    let mut out = Vec::with_capacity(len);
-    out.extend(magic);
-    out.extend((len as u32).to_le_bytes());
-    for w in words {
-        out.extend(w.to_le_bytes());
-    }
-    for i in ints {
-        out.extend(i.to_le_bytes());
-    }
-    out
-}
-
-fn discovery(e: u64) -> Vec<u8> {
-    packet(
-        b"ST1D",
-        &[e, e, e, 1, 1, 1, 1, 1, WIDTH.into(), HEIGHT.into()],
-        &[],
-    )
-}
-
-fn offer(e: u64, n: u64) -> Vec<u8> {
-    packet(
-        b"ST1O",
-        &[e, e, e, n, n, 1, 1, 1, 1, 1, 1],
-        &[WIDTH, HEIGHT, WIDTH * 4, 1, 0, 0, WIDTH, HEIGHT],
-    )
 }
 
 #[derive(Clone, Copy)]
@@ -157,8 +153,9 @@ impl Expect {
         }
     }
 
-    fn verify(self, grant: ContentGrant, sequence: u64, b: &[u8]) -> Result<()> {
+    fn verify(self, profile: Profile, grant: ContentGrant, sequence: u64, b: &[u8]) -> Result<()> {
         let e = grant.connection_epoch;
+        let frame = |n| Binding::panel(profile, grant).frame(n, resource(n));
         let ok = match self {
             Self::Submitted(h) => {
                 decode_shell_file_submitted_at_revision(b, self.layout()).map_err(codec)?
@@ -171,7 +168,11 @@ impl Expect {
             Self::Welcome(mode) => {
                 let w = decode_shell_file_negotiated(b).map_err(codec)?.welcome;
                 (w.connection_epoch, w.selected_revision, w.capabilities)
-                    == (e, 18, mode.hello().required_capabilities | 2)
+                    == (
+                        e,
+                        profile.revision,
+                        mode.hello(profile).required_capabilities | 2,
+                    )
             }
             Self::Allocation => {
                 let a = decode_shell_file_allocation_result(b).map_err(codec)?;
@@ -193,39 +194,17 @@ impl Expect {
                         }
                     && (r.scale_generation, r.scale_numerator, r.scale_denominator) == (1, 1, 1)
             }
-            // No server-controlled arithmetic. The only legal request is
-            // the exact full rectangle, length and zero reserved fields.
-            Self::Request(n) => {
-                b == packet(
-                    b"ST1Q",
-                    &[e, e, e, sequence, n, n, 1],
-                    &[0, 0, WIDTH, HEIGHT, FRAME_BYTES as u32, 0, 0, 0],
-                )
-            }
-            Self::Status(n) => {
-                decode_shell_file_resource_status(b).map_err(codec)?
-                    == ShellFileTransactionRecord {
-                        transaction: TransactionId::from_raw(n),
-                        record: ShellContentRecord::ResourceStatus(ContentResourceStatus {
-                            grant,
-                            resource: resource(n),
-                            status: 2,
-                            reason: 0,
-                            next_ordinal: 0,
-                            admitted_bytes: FRAME_BYTES as u64,
-                        }),
-                    }
-            }
-            Self::Release(n) => {
-                b == packet(b"ST1R", &[e, e, e, sequence, n, n, 1, 0, 0, 0, 0], &[])
-            }
+            Self::Request(n) => b == frame(n).request(sequence),
+            Self::Status(n) => frame(n).accepted(sequence, b)?,
+            Self::Release(n) => b == frame(n).release(sequence),
             Self::Returns => false,
         };
-        check(ok, "unexpected ST1 event or identity")
+        check(ok, "unexpected panel event or identity")
     }
 }
 
 struct Journal {
+    profile: Profile,
     wire: Wire,
     grant: ContentGrant,
     sequence: u64,
@@ -239,9 +218,9 @@ impl Journal {
     fn expect(&mut self, expected: Expect) -> Result<()> {
         let epoch = self.grant.connection_epoch;
         loop {
-            let bytes = self.wire.next()?;
+            let bytes = self.wire.next(self.profile)?;
             self.sequence += 1;
-            let kind = if bytes.starts_with(b"ST1") {
+            let kind = if bytes.starts_with(&self.profile.prefix) {
                 None
             } else {
                 let h = decode_shell_file_record_at_revision(
@@ -270,7 +249,7 @@ impl Journal {
                     matches!(expected, Expect::Returns) && self.retired == n
                 }
                 _ => {
-                    expected.verify(self.grant, self.sequence, &bytes)?;
+                    expected.verify(self.profile, self.grant, self.sequence, &bytes)?;
                     true
                 }
             };
@@ -292,7 +271,7 @@ impl Journal {
 pub struct Panel {
     journal: Journal,
     control: Fid,
-    stream: UnixStream,
+    stream: Option<UnixStream>,
 }
 
 impl Panel {
@@ -303,6 +282,10 @@ impl Panel {
 
     /// Select a single profile before authentication. A mismatch closes the connection.
     pub fn connect_with_mode(path: &Path, epoch: u64, mode: Mode) -> Result<Self> {
+        Self::open(path, epoch, mode, ST1)
+    }
+
+    fn open(path: &Path, epoch: u64, mode: Mode, profile: Profile) -> Result<Self> {
         check(
             path.is_absolute() && path.file_name().is_some() && epoch != 0,
             "role path or epoch",
@@ -312,6 +295,7 @@ impl Panel {
             content_grant_epoch: epoch,
         };
         let mut journal = Journal {
+            profile,
             wire: Wire::connect(path)?,
             grant,
             sequence: 0,
@@ -323,10 +307,15 @@ impl Panel {
         let h = header(epoch, 1, ShellFileKind::Negotiate);
         journal.submit(
             h,
-            encode_shell_file_negotiate(h, mode.hello()).map_err(codec)?,
+            encode_shell_file_negotiate(h, mode.hello(profile)).map_err(codec)?,
         )?;
         journal.expect(Expect::Welcome(mode))?;
-        let stream = journal.wire.stream(path)?;
+        journal.wire.check_peer()?;
+        let stream = if profile == ST1 {
+            Some(journal.wire.stream(path)?)
+        } else {
+            None
+        };
         let h = header(epoch, 2, ShellFileKind::AllocationRequest);
         let request = ContentAllocationRequest {
             grant,
@@ -352,9 +341,9 @@ impl Panel {
             .map_err(codec)?,
         )?;
         journal.expect(Expect::Allocation)?;
-        let control = journal.wire.control()?;
+        let control = journal.wire.control(profile.file)?;
         check(
-            journal.wire.discover(control)? == discovery(epoch),
+            journal.wire.discover(control)? == Binding::panel(profile, grant).discovery(1),
             "discovery",
         )?;
         Ok(Self {
@@ -366,8 +355,12 @@ impl Panel {
 
     /// Wait for source release, then either submit retirement or present the retained scene.
     /// The destination may still have a reader.
-    pub fn draw(mut self, pixels: &[u8]) -> Result<Self> {
+    pub fn draw(self, pixels: &[u8]) -> Result<Self> {
         check(pixels.len() == FRAME_BYTES, "frame length")?;
+        self.submit_picture(Some(pixels))
+    }
+
+    fn submit_picture(mut self, pixels: Option<&[u8]>) -> Result<Self> {
         let j = &mut self.journal;
         let epoch = j.grant.connection_epoch;
         let n = j.drawn + 1;
@@ -377,9 +370,14 @@ impl Panel {
         )?;
         check(n <= u32::MAX as u64, "frame limit")?;
         j.wire.until = Instant::now() + WAIT;
-        j.wire.write(self.control, &offer(epoch, n))?;
+        let frame = Binding::panel(j.profile, j.grant).frame(n, resource(n));
+        j.wire.write(self.control, &frame.offer(1))?;
         j.expect(Expect::Request(n))?;
-        send(&mut self.stream, n, pixels, j.wire.until)?;
+        match (&mut self.stream, pixels) {
+            (Some(stream), Some(bytes)) => send(stream, n, bytes, j.wire.until)?,
+            (None, None) => {} // SP1Q confirms the exact extent. Session pulls it.
+            _ => return Err("wrong pixel carrier".into()),
+        }
         j.expect(Expect::Status(n))?;
         j.expect(Expect::Release(n))?;
         j.drawn = n;
@@ -412,6 +410,36 @@ impl Panel {
             j.expect(Expect::Returns)?;
         }
         check(j.wire.batch_finished(), "trailing event after final return")?;
+        Ok(self)
+    }
+}
+
+/// Private revision 19 test peer. The launcher supplies a dedicated source
+/// and authenticates its association with this role. Never fork or pass it on.
+#[cfg(feature = "experimental-panel-pull")]
+pub struct PullPanel {
+    panel: Panel,
+    source: sophia_image_producer::PullSource,
+}
+
+#[cfg(feature = "experimental-panel-pull")]
+impl PullPanel {
+    pub fn connect(path: &Path, epoch: u64, mode: Mode, fd: i32) -> Result<Self> {
+        const _: () = assert!(sophia_image_producer::PullSource::BYTES == FRAME_BYTES);
+        let source = sophia_image_producer::PullSource::inherited(fd)?;
+        let panel = Panel::open(path, epoch, mode, SP1)?;
+        Ok(Self { panel, source })
+    }
+
+    /// Consuming self prevents reuse before both successful status and SP1R.
+    pub fn draw(mut self, pixel: impl FnMut(usize) -> [u8; 4]) -> Result<Self> {
+        self.source.paint(pixel);
+        self.panel = self.panel.submit_picture(None)?;
+        Ok(self)
+    }
+
+    pub fn collect(mut self) -> Result<Self> {
+        self.panel = self.panel.collect()?;
         Ok(self)
     }
 }

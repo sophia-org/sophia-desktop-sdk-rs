@@ -36,6 +36,9 @@ pub use ring::{
     OwnedRingSlotFill, RingOfferInfo, RingOfferState, RingProducer, RingProducerConfig,
     RingSlotFill, RingUpload,
 };
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+#[doc(hidden)]
+pub use sophia_isb::PullSource;
 pub use sophia_isb::{IsbError, MappedIsb};
 
 /// The role this producer speaks on its channel.

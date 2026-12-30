@@ -37,6 +37,11 @@
 #![deny(unsafe_code)]
 
 mod mapping;
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+mod pull;
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+#[doc(hidden)]
+pub use pull::PullSource;
 
 use std::os::fd::{AsFd, OwnedFd};
 

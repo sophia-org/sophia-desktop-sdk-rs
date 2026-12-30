@@ -54,6 +54,14 @@ impl Wire {
         })
     }
 
+    pub fn check_peer(&self) -> Result<()> {
+        let server = net::sockopt::socket_peercred(&self.pipe)?;
+        check(
+            server.uid == rustix::process::geteuid() && server.pid.as_raw_nonzero().get() > 0,
+            "invalid role peer",
+        )
+    }
+
     pub fn stream(&self, path: &Path) -> Result<UnixStream> {
         let fd = net::socket_with(
             AddressFamily::UNIX,
@@ -67,9 +75,7 @@ impl Wire {
         )?;
         let server = net::sockopt::socket_peercred(&self.pipe)?;
         check(
-            server.uid == rustix::process::geteuid()
-                && server.pid.as_raw_nonzero().get() > 0
-                && net::sockopt::socket_peercred(&fd)? == server,
+            net::sockopt::socket_peercred(&fd)? == server,
             "different stream peer",
         )?;
         let stream = UnixStream::from(fd);
@@ -77,14 +83,8 @@ impl Wire {
         Ok(stream)
     }
 
-    pub fn control(&mut self) -> Result<Fid> {
-        open(
-            &mut self.pipe,
-            self.root,
-            b"pixel-transfer-v1",
-            2,
-            self.until,
-        )
+    pub fn control(&mut self, file: &[u8]) -> Result<Fid> {
+        open(&mut self.pipe, self.root, file, 2, self.until)
     }
 
     pub fn write(&mut self, fid: Fid, bytes: &[u8]) -> Result<()> {
@@ -129,7 +129,7 @@ impl Wire {
         self.at == self.batch.len()
     }
 
-    pub fn next(&mut self) -> Result<Vec<u8>> {
+    pub fn next(&mut self, profile: Profile) -> Result<Vec<u8>> {
         check(Instant::now() < self.until, "event deadline")?;
         if self.at == self.batch.len() {
             self.batch = self.read(self.events, self.offset)?;
@@ -137,7 +137,11 @@ impl Wire {
             self.at = 0;
         }
         let rest = &self.batch[self.at..];
-        let start = if rest.starts_with(b"ST1") { 4 } else { 0 };
+        let start = if rest.starts_with(&profile.prefix) {
+            4
+        } else {
+            0
+        };
         let len = u32::from_le_bytes(
             rest.get(start..start + 4)
                 .ok_or("short header")?
