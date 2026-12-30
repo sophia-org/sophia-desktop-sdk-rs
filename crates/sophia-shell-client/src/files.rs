@@ -46,6 +46,12 @@ mod events;
 mod frames;
 mod native_launcher;
 mod opening;
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    feature = "experimental-panel-pull"
+))]
+mod pull;
 mod status;
 pub use status::ShellStatus;
 mod submission;
@@ -54,6 +60,19 @@ use opening::Opening;
 
 impl ShellClientOptions {
     fn validate_role(&self, role: &str) -> Result<(), ShellClientError> {
+        #[cfg(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            feature = "experimental-panel-pull"
+        ))]
+        if self.required_capabilities & (1 << 28) != 0
+            && (role != "bar"
+                || self.minimum_revision != 19
+                || self.maximum_revision != 19
+                || self.required_capabilities != pull::REQUIRED)
+        {
+            return Err(ShellClientError::MissingCapability);
+        }
         let edge = Self::edge(self.handshake_timeout);
         if role == "edge" {
             if self.required_capabilities != edge.required_capabilities {
@@ -254,6 +273,12 @@ fn feed_index(kind: ShellFileKind) -> Option<usize> {
 const MAX_FETCH_RESTARTS: u8 = 2;
 
 pub(crate) struct FileWire {
+    #[cfg(all(
+        target_os = "linux",
+        target_arch = "x86_64",
+        feature = "experimental-panel-pull"
+    ))]
+    pull: Option<pull::Panel>,
     pipeline: Pipeline,
     epoch: u64,
     /// The negotiated capabilities: which snapshot feeds may be announced.

@@ -6,7 +6,7 @@ use std::{fs, io, os::fd::AsFd};
 /// The fixed test bar owns the only producer mapping. Its trusted launcher
 /// binds the descriptor to the role before exec and keeps readers separate.
 /// File properties cannot authenticate that binding. Never fork this owner.
-pub struct PullSource(Mapping);
+pub struct PullSource(pub(crate) Mapping);
 
 impl PullSource {
     pub const BYTES: usize = 1920 * 24 * 4;
@@ -15,6 +15,10 @@ impl PullSource {
     /// may otherwise reopen writable via procfs. The caller keeps the launch
     /// descriptor open and stable until exit. No arbitrary raw fd is adopted.
     pub fn inherited(fd: i32) -> io::Result<Self> {
+        Self::fixed(fd, Self::BYTES)
+    }
+
+    pub(crate) fn fixed(fd: i32, size: usize) -> io::Result<Self> {
         let invalid = || io::Error::from(io::ErrorKind::InvalidInput);
         if fd < 3 {
             return Err(invalid());
@@ -36,10 +40,10 @@ impl PullSource {
         let file = fs::OpenOptions::new().read(true).write(true).open(path)?;
         let seals = fcntl_get_seals(&file)?;
         let fixed = SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
-        if seals != fixed || file.metadata()?.len() != Self::BYTES as u64 {
+        if seals != fixed || file.metadata()?.len() != size as u64 {
             return Err(invalid());
         }
-        Ok(Self(Mapping::new(file.as_fd(), Self::BYTES)?))
+        Ok(Self(Mapping::new(file.as_fd(), size)?))
     }
 
     pub fn paint(&mut self, pixel: impl FnMut(usize) -> [u8; 4]) {

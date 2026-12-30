@@ -41,6 +41,9 @@ mod mapping;
 mod pull;
 #[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
 #[doc(hidden)]
+pub use mapping::ExclusivePanel;
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+#[doc(hidden)]
 pub use pull::PullSource;
 
 use std::os::fd::{AsFd, OwnedFd};

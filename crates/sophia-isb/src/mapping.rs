@@ -93,3 +93,24 @@ impl Mapping {
         }
     }
 }
+
+/// A single, non-cloneable protected bar source. No ring metadata.
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+pub struct ExclusivePanel(Mapping);
+
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+impl ExclusivePanel {
+    pub const CAPACITY: usize = 4 << 20;
+
+    /// # Safety
+    /// The launcher transfers the sole writer before threads start. It must
+    /// never access the mapping during a fill. Keep the inherited descriptor
+    /// stable, never map it twice and never use the mapping after fork.
+    pub unsafe fn inherit(fd: i32) -> std::io::Result<Self> {
+        Ok(Self(crate::PullSource::fixed(fd, Self::CAPACITY)?.0))
+    }
+
+    pub fn pixels_mut(&mut self) -> &mut [u8] {
+        self.0.bytes_mut()
+    }
+}

@@ -40,6 +40,8 @@ pub use ring::{
 #[doc(hidden)]
 pub use sophia_isb::PullSource;
 pub use sophia_isb::{IsbError, MappedIsb};
+#[cfg(all(target_os = "linux", feature = "experimental-panel-pull"))]
+pub use {ring::PanelLoans, sophia_isb::ExclusivePanel};
 
 /// The role this producer speaks on its channel.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
