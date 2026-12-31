@@ -80,7 +80,7 @@ impl Pair {
     }
     fn validate(&self, a: &ContentAllocationResult) -> Result<(), Error> {
         let b = &self.bar;
-        let cap = self.limits.max_popout_extent_px.min(1024);
+        let cap = self.limits.max_popout_extent_px;
         if self.child.is_some()
             || !fits(&self.limits, a)
             || self.limits.max_popouts_per_output == 0

@@ -27,12 +27,23 @@ impl crate::ShellClientOptions {
     }
 }
 
-/// The bar-only profile stays behind its explicit experimental feature.
-pub(super) fn offered(caps: u64) -> bool {
-    caps == PAIR || (caps == REQUIRED && cfg!(any(test, feature = "experimental-panel-pull")))
+/// The one revision that each panel request may be made at. The bar-only
+/// profile stays behind its explicit experimental feature.
+pub(super) fn revision(required: u64) -> Option<u16> {
+    match required {
+        PAIR => Some(19),
+        REQUIRED if cfg!(any(test, feature = "experimental-panel-pull")) => Some(19),
+        #[cfg(feature = "experimental-target-pointer")]
+        super::pointer::REQUIRED => Some(sophia_shell_protocol::shell_r20::REVISION),
+        _ => None,
+    }
 }
 pub(super) fn selected(caps: u64) -> bool {
-    caps & 2 != 0 && offered(caps ^ 2)
+    caps & 2 != 0 && revision(caps ^ 2).is_some()
+}
+/// A bar with an optional popout.
+pub(super) fn paired(caps: u64) -> bool {
+    selected(caps) && caps != REQUIRED | 2
 }
 mod pair;
 use pair::Pair;
@@ -203,9 +214,9 @@ impl ShellConnection {
     ) -> Result<(), Error> {
         let wire = &mut self.wire;
         let (width, height) = (a.pixel.width, a.pixel.height);
-        if self.welcome.selected_revision != 19
-            || !selected(wire.capabilities)
-            || (wire.capabilities == PAIR | 2
+        if !selected(wire.capabilities)
+            || revision(wire.capabilities ^ 2) != Some(self.welcome.selected_revision)
+            || (paired(wire.capabilities)
                 && (a.parent != ContentAllocationId::default()
                     || a.scale_generation == 0
                     || a.scale_numerator == 0
@@ -228,7 +239,7 @@ impl ShellConnection {
         {
             return Err(INVALID);
         }
-        let pair = if wire.capabilities == PAIR | 2 {
+        let pair = if paired(wire.capabilities) {
             Some(Pair::new(a, wire.pair_limits.take().ok_or(INVALID)?)?)
         } else {
             None
@@ -249,15 +260,9 @@ impl ShellConnection {
             O_RDWR,
             deadline,
         )?;
-        let tag = wire.pipeline.read(
-            fid,
-            0,
-            if wire.capabilities == PAIR | 2 {
-                136
-            } else {
-                88
-            },
-        )?;
+        let tag = wire
+            .pipeline
+            .read(fid, 0, if paired(wire.capabilities) { 136 } else { 88 })?;
         if !matches!(wire.pipeline.wait(tag,deadline)?,Reply::Read(b) if b==binding.discovery(topology))
         {
             return Err(INVALID);
@@ -368,6 +373,9 @@ impl ShellConnection {
     }
 }
 
+#[cfg(all(test, feature = "experimental-target-pointer"))]
+#[path = "../../tests/support/target_pointer.rs"]
+mod pointer_tests;
 #[cfg(test)]
 #[path = "../../tests/support/panel_source.rs"]
 mod tests;

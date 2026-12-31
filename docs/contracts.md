@@ -149,4 +149,14 @@ targets. The tests use the selection and Limits tables, every field of the
 pointer records in the layout, the target flags of every pointer row and the
 scene rows without an overlay. No table row runs against a Session. Overlays have
 no codec, and neither does a scene of three surfaces.
-No client here offers revision 20, and no Sophia host accepts it.
+
+A default build offers no revision 20, and no Sophia host accepts it. The
+`experimental-target-pointer` feature of `sophia-shell-client`, off by default
+and for Linux x86-64 only, adds `ShellClientOptions::panel_pointer`: exactly
+0x70040781 at revision 20, on an attached connection.
+`FrameStream::submit_targets` commits 128 flagged targets. `take_pointer` returns
+pointer events and actions in order, `enqueue_pointer_ack` acknowledges what was
+taken, and `enqueue_pointer_answer` answers an action that is still held.
+Everything else keeps the revision 19 records, and any other answer from the host
+ends the connection. Its tests use a scripted host. It has not run against a
+Session.
