@@ -67,3 +67,38 @@ fn acceptance_needs_no_pause_and_only_a_retired_picture_is_released() {
     pictures.released(status.resource).unwrap();
     assert_eq!(pictures.find(false, Use::Free), Some(0));
 }
+
+/// The same steps as `cleanup_pause` in the C panel's test.
+#[test]
+fn a_cancelled_cleanup_waits_in_full_and_one_click_brings_it_forward_once() {
+    const MS: Duration = Duration::from_millis(1);
+    let (mut pictures, status) = lent(false);
+    let now = Instant::now();
+    assert_eq!(pictures.sleep(now), RETRY);
+    pictures.cleanup_cancelled(now);
+    // The panel wakes when the pause ends, whatever woke it before.
+    assert_eq!(pictures.sleep(now + RETRY - MS), MS);
+    assert_eq!(pictures.sleep(now + RETRY), RETRY);
+    // No allocation answer, popout click or cancelled picture moves the end.
+    pictures.resume(false, now);
+    pictures.status(&status, now + 500 * MS).unwrap();
+    assert!(pictures.waiting(now + RETRY - MS));
+    assert!(!pictures.waiting(now + RETRY));
+    // One click on the bar does. If that attempt fails, nothing does.
+    pictures.resume(true, now);
+    assert!(!pictures.waiting(now));
+    pictures.cleanup_cancelled(now);
+    pictures.resume(true, now);
+    assert!(pictures.waiting(now + RETRY - MS));
+    // A click after the pause does not count. The timed attempt ends the rule.
+    pictures.resume(true, now + RETRY);
+    pictures.cleanup_cancelled(now + RETRY);
+    pictures.resume(true, now + RETRY);
+    assert!(!pictures.waiting(now + RETRY));
+    pictures.presented();
+    // The panel's own pause ends as before.
+    pictures.turned_down(now + RETRY);
+    assert!(pictures.waiting(now + RETRY));
+    pictures.resume(false, now + RETRY);
+    assert!(!pictures.waiting(now + RETRY));
+}

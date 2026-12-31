@@ -151,7 +151,8 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         {
             return Err("Session did not answer an allocation request".into());
         }
-        panel.connection.wait_for_io(Duration::from_secs(1))?;
+        let sleep = panel.pictures.sleep(Instant::now());
+        panel.connection.wait_for_io(sleep)?;
     }
     Ok(())
 }
@@ -313,7 +314,7 @@ impl Panel {
             eprintln!("dismissal asks popout closed");
         }
         if accepted {
-            self.pictures.retry_at = None;
+            self.pictures.resume(!popout, Instant::now());
             self.show(!popout && !self.open);
             eprintln!(
                 "click {} wants popout {}",
@@ -333,7 +334,7 @@ impl Panel {
     }
 
     fn allocation(&mut self, result: ContentAllocationResult) -> Result<(), Error> {
-        self.pictures.retry_at = None;
+        self.pictures.resume(false, Instant::now());
         if result.status == INVALIDATED {
             let popout = self
                 .popout
@@ -398,9 +399,15 @@ impl Panel {
                 if kind != PRESENTED {
                     // Pictures accepted for it are still ours to use or give up.
                     eprintln!("frame not shown reason {reason}");
-                    self.pictures.turned_down(Instant::now());
+                    let cleanup = popout.is_none() && self.pictures.list[bar].state == Use::Shown;
+                    if cleanup && (kind, reason) == (REJECTED, 11) {
+                        self.pictures.cleanup_cancelled(Instant::now());
+                    } else {
+                        self.pictures.turned_down(Instant::now());
+                    }
                     return Ok(());
                 }
+                self.pictures.presented();
                 self.epoch = epoch;
                 for (i, picture) in self.pictures.list.iter_mut().enumerate() {
                     if i == bar || Some(i) == popout {
