@@ -70,29 +70,13 @@ fn shell_profiles_continue_on_the_exact_attached_pipeline() {
 fn the_default_build_refuses_the_bar_only_pull_profile() {
     let path = std::env::temp_dir().join(format!("shell-bar-only-{}", std::process::id()));
     let listener = UnixListener::bind(&path).unwrap();
-    let peer = std::thread::spawn(move || {
-        use std::io::{Read, Write};
-        let (mut stream, _) = listener.accept().unwrap();
-        // Answer Tversion and Tattach, then count anything sent after them.
-        for reply in [101u8, 105] {
-            let mut size = [0; 4];
-            stream.read_exact(&mut size).unwrap();
-            let mut body = vec![0; u32::from_le_bytes(size) as usize - 4];
-            stream.read_exact(&mut body).unwrap();
-            let mut out = vec![reply, body[1], body[2]];
-            if reply == 101 {
-                out.extend_from_slice(&body[3..]);
-            } else {
-                out.extend_from_slice(&[0x80; 13]);
-            }
-            let mut frame = (out.len() as u32 + 4).to_le_bytes().to_vec();
-            frame.append(&mut out);
-            stream.write_all(&frame).unwrap();
-        }
-        let mut rest = Vec::new();
-        stream.read_to_end(&mut rest).unwrap();
-        rest.len()
-    });
+    let profile = Profile {
+        role: "bar",
+        revision: 19,
+        capabilities: 0x1004_0783,
+        limits_published: true,
+    };
+    let peer = std::thread::spawn(move || Peer::handshake(listener, profile));
     let mut pipeline = Pipeline::connect(&path, PipelineLimits::default(), WAIT).unwrap();
     let (tag, root) = pipeline.attach(b"supplied", b"bar").unwrap();
     pipeline.wait(tag, Instant::now() + WAIT).unwrap();
@@ -102,6 +86,8 @@ fn the_default_build_refuses_the_bar_only_pull_profile() {
         ShellConnection::from_attached(pipeline, root, options),
         Err(sophia_shell_client::ShellClientError::MissingCapability)
     ));
-    assert_eq!(peer.join().unwrap(), 0, "nothing is offered");
+    let peer = peer.join().unwrap();
+    assert_eq!(peer.attaches, 1);
+    assert!(peer.transactions.is_empty(), "nothing was offered");
     std::fs::remove_file(path).unwrap();
 }
