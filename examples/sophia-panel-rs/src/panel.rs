@@ -1,6 +1,7 @@
 //! One owner for the bar, its popout and every picture of both.
 use crate::{
     launch::{Error, Launch, stopping},
+    pictures::{Picture, Pictures, Use},
     scene,
 };
 use sophia_shell_client::{
@@ -16,7 +17,6 @@ use sophia_shell_protocol::{
 use std::time::{Duration, Instant};
 
 const REPLY: Duration = Duration::from_secs(5);
-const RETRY: Duration = Duration::from_secs(1);
 const POPOUT_SIZE: (u32, u32) = (240, 160);
 // Allocation requests, their answers and frame outcomes.
 const CREATE: u16 = 1;
@@ -28,25 +28,6 @@ const INVALIDATED: u16 = 4;
 const PREPARED: u16 = 1;
 const PRESENTED: u16 = 2;
 const REJECTED: u16 = 3;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Use {
-    Free,
-    /// Lent to Session, which has not returned it.
-    Lent,
-    /// Accepted by Session and not on screen.
-    Ready,
-    Shown,
-    Retiring,
-}
-
-/// Two for each surface: one on screen and one for the next frame.
-#[derive(Clone, Copy, Debug)]
-struct Picture {
-    id: ContentResourceId,
-    popout: bool,
-    state: Use,
-}
 
 struct Popout {
     grant: ContentAllocationResult,
@@ -64,15 +45,12 @@ struct Panel {
     popout: Option<Popout>,
     /// The request that Session has not answered, and when to give up on it.
     asked: Option<(ContentAllocationRequest, Instant)>,
-    pictures: Vec<Picture>,
+    pictures: Pictures,
     loan: Option<(u64, usize)>,
     /// The bar and popout pictures of the frame that Session is deciding on.
     frame: Option<(usize, Option<usize>)>,
     tickets: Vec<Ticket>,
-    /// While locked, Session cancels every frame. Try again now and then.
-    retry_at: Option<Instant>,
     open: bool,
-    bar_dirty: bool,
     next: u64,
     generation: u64,
     epoch: u64,
@@ -140,13 +118,11 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         bar,
         popout: None,
         asked: None,
-        pictures: Vec::new(),
+        pictures: Pictures::new(),
         loan: None,
         frame: None,
         tickets: Vec::new(),
-        retry_at: None,
         open: false,
-        bar_dirty: true,
         next: 2,
         generation: 1,
         epoch: 0,
@@ -250,20 +226,12 @@ impl Panel {
             .map_err(|e| format!("event order: {e:?}"))?;
         match seen.record {
             ShellContentRecord::ResourceStatus(status) => {
-                let picture = self.picture(status.resource)?;
-                match (picture.state, status.status, status.reason) {
-                    (Use::Lent, 2, 0) => picture.state = Use::Ready,
-                    // Session cancelled the copy. The number is spent, the picture is not kept.
-                    (Use::Lent, 4, _) => picture.state = Use::Free,
-                    _ => return Err(format!("picture status {status:?}").into()),
+                if !self.pictures.status(&status, Instant::now())? {
+                    eprintln!("picture cancelled reason {}", status.reason);
                 }
             }
             ShellContentRecord::ResourceReleased(released) => {
-                let picture = self.picture(released.resource)?;
-                if picture.state != Use::Retiring {
-                    return Err("Session released a picture still in use".into());
-                }
-                picture.state = Use::Free;
+                self.pictures.released(released.resource)?;
             }
             ShellContentRecord::AllocationResult(result) => self.allocation(result)?,
             ShellContentRecord::OutputFacts(_) => {
@@ -280,13 +248,6 @@ impl Panel {
             _ => {}
         }
         Ok(())
-    }
-
-    fn picture(&mut self, id: ContentResourceId) -> Result<&mut Picture, Error> {
-        self.pictures
-            .iter_mut()
-            .find(|p| p.id == id)
-            .ok_or_else(|| "Session named an unknown picture".into())
     }
 
     fn click(&mut self, action: &ContentAction, eligible: bool) -> Result<(), Error> {
@@ -318,7 +279,7 @@ impl Panel {
             eprintln!("dismissal asks popout closed");
         }
         if accepted {
-            self.retry_at = None;
+            self.pictures.retry_at = None;
             self.show(!popout && !self.open);
             eprintln!(
                 "click {} wants popout {}",
@@ -333,12 +294,12 @@ impl Panel {
     }
 
     fn show(&mut self, open: bool) {
-        self.bar_dirty |= self.open != open;
+        self.pictures.bar_dirty |= self.open != open;
         self.open = open;
     }
 
     fn allocation(&mut self, result: ContentAllocationResult) -> Result<(), Error> {
-        self.retry_at = None;
+        self.pictures.retry_at = None;
         if result.status == INVALIDATED {
             let popout = self
                 .popout
@@ -403,11 +364,11 @@ impl Panel {
                 if kind != PRESENTED {
                     // Pictures accepted for it are still ours to use or give up.
                     eprintln!("frame not shown reason {reason}");
-                    self.retry_at = Some(Instant::now() + RETRY);
+                    self.pictures.turned_down(Instant::now());
                     return Ok(());
                 }
                 self.epoch = epoch;
-                for (i, picture) in self.pictures.iter_mut().enumerate() {
+                for (i, picture) in self.pictures.list.iter_mut().enumerate() {
                     if i == bar || Some(i) == popout {
                         picture.state = Use::Shown;
                     } else if picture.state == Use::Shown {
@@ -447,6 +408,7 @@ impl Panel {
                     .dispatch(transaction, ShellContentRecord::CandidateOutcome(outcome))
                     .map_err(|e| format!("frame order: {e:?}"))?;
                 self.frame = None;
+                self.pictures.turned_down(Instant::now());
                 eprintln!("frame refused reason {reason}");
             }
             ShellFrameRecord::Refused { reason, .. } => {
@@ -456,12 +418,6 @@ impl Panel {
             _ => {}
         }
         Ok(())
-    }
-
-    fn find(&self, popout: bool, state: Use) -> Option<usize> {
-        self.pictures
-            .iter()
-            .position(|p| p.popout == popout && p.state == state)
     }
 
     /// Take the next step, one at a time: return a loan, show, paint or ask.
@@ -477,23 +433,23 @@ impl Panel {
         }
         // A picture for a popout that has gone will never be shown.
         let live = self.open && self.popout.as_ref().is_some_and(|p| !p.dismissed);
-        if !live && let Some(i) = self.find(true, Use::Ready) {
-            let resource = self.pictures[i].id;
-            self.pictures[i].state = Use::Retiring;
+        if !live && let Some(i) = self.pictures.find(true, Use::Ready) {
+            let resource = self.pictures.list[i].id;
+            self.pictures.list[i].state = Use::Retiring;
             return self.send(ShellContentRecord::ResourceRetire(ContentResourceRetire {
                 grant: self.limits.grant,
                 resource,
             }));
         }
-        let ready = self.find(false, Use::Ready);
-        let bar = ready.or(self.find(false, Use::Shown));
-        let shown = self.find(true, Use::Shown);
-        let fresh = self.find(true, Use::Ready);
+        let ready = self.pictures.find(false, Use::Ready);
+        let bar = ready.or(self.pictures.find(false, Use::Shown));
+        let shown = self.pictures.find(true, Use::Shown);
+        let fresh = self.pictures.find(true, Use::Ready);
         if let Some(bar) = bar {
             let popout = if live { fresh.or(shown) } else { None };
             // One changed picture in each frame. A closing popout goes first.
             let change = if !live && shown.is_some() {
-                self.find(false, Use::Shown).map(|bar| (bar, None))
+                self.pictures.find(false, Use::Shown).map(|bar| (bar, None))
             } else if ready.is_some() {
                 Some((bar, shown.filter(|_| live)))
             } else if fresh.is_some() {
@@ -505,8 +461,8 @@ impl Panel {
                 return self.commit(bar, popout);
             }
         }
-        if self.bar_dirty && self.paint(false)? {
-            self.bar_dirty = false;
+        if self.pictures.bar_dirty && self.paint(false)? {
+            self.pictures.bar_dirty = false;
             return Ok(());
         }
         if live && shown.is_none() && self.connection.panel_popout_ready() && self.paint(true)? {
@@ -537,19 +493,22 @@ impl Panel {
             margins: Default::default(),
         };
         let request = match &self.popout {
-            None if self.open && self.epoch != 0 && !self.bar_dirty => ContentAllocationRequest {
-                operation: CREATE,
-                parent: self.bar.allocation,
-                parent_presentation_epoch: self.epoch,
-                anchor_parent_rect: scene::button(self.bar.pixel.width, self.bar.pixel.height),
-                desired_width: POPOUT_SIZE.0,
-                desired_height: POPOUT_SIZE.1,
-                ..empty
-            },
+            None if self.open && self.epoch != 0 && !self.pictures.bar_dirty => {
+                ContentAllocationRequest {
+                    operation: CREATE,
+                    parent: self.bar.allocation,
+                    parent_presentation_epoch: self.epoch,
+                    anchor_parent_rect: scene::button(self.bar.pixel.width, self.bar.pixel.height),
+                    desired_width: POPOUT_SIZE.0,
+                    desired_height: POPOUT_SIZE.1,
+                    ..empty
+                }
+            }
             Some(popout)
                 if (popout.dismissed || !self.open)
                     && !self
                         .pictures
+                        .list
                         .iter()
                         .any(|p| p.popout && p.state != Use::Free) =>
             {
@@ -571,21 +530,31 @@ impl Panel {
 
     /// Paint one whole surface and lend it. False means no picture is free yet.
     fn paint(&mut self, popout: bool) -> Result<bool, Error> {
-        let slot = match self.find(popout, Use::Free) {
+        if self.pictures.waiting(Instant::now()) {
+            return Ok(false);
+        }
+        let slot = match self.pictures.find(popout, Use::Free) {
             Some(slot) => {
-                self.pictures[slot].id.generation += 1;
+                self.pictures.list[slot].id.generation += 1;
                 slot
             }
-            None if self.pictures.iter().filter(|p| p.popout == popout).count() < 2 => {
-                self.pictures.push(Picture {
+            None if self
+                .pictures
+                .list
+                .iter()
+                .filter(|p| p.popout == popout)
+                .count()
+                < 2 =>
+            {
+                self.pictures.list.push(Picture {
                     id: ContentResourceId {
-                        id: self.pictures.len() as u64 + 1,
+                        id: self.pictures.list.len() as u64 + 1,
                         generation: 1,
                     },
                     popout,
                     state: Use::Free,
                 });
-                self.pictures.len() - 1
+                self.pictures.list.len() - 1
             }
             None => return Ok(false),
         };
@@ -594,7 +563,7 @@ impl Panel {
             _ => &self.bar,
         };
         let (width, height) = (site.pixel.width, site.pixel.height);
-        let id = self.pictures[slot].id;
+        let id = self.pictures.list[slot].id;
         let upload = RingUpload {
             resource: id.id,
             resource_generation: id.generation,
@@ -612,13 +581,13 @@ impl Panel {
         let pixels = fill.pixels_mut().map_err(|e| format!("{e:?}"))?;
         scene::paint(pixels, width, height, popout, self.open);
         let number = self.connection.panel_offer(&mut fill, upload)?;
-        self.pictures[slot].state = Use::Lent;
+        self.pictures.list[slot].state = Use::Lent;
         self.loan = Some((number, slot));
         Ok(true)
     }
 
     fn commit(&mut self, bar: usize, popout: Option<usize>) -> Result<(), Error> {
-        if self.retry_at.is_some_and(|at| Instant::now() < at) {
+        if self.pictures.waiting(Instant::now()) {
             return Ok(());
         }
         match self.stream.state() {
@@ -672,7 +641,7 @@ impl Panel {
                 .iter()
                 .enumerate()
                 .map(|(i, (_, picture))| ContentPlacement {
-                    resource: self.pictures[*picture].id,
+                    resource: self.pictures.list[*picture].id,
                     surface_index: i as u16,
                     destination_x_px: 0,
                     destination_y_px: 0,
@@ -693,6 +662,7 @@ impl Panel {
         };
         let old = self
             .pictures
+            .list
             .iter()
             .enumerate()
             .find(|(i, p)| p.state == Use::Shown && *i != bar && Some(*i) != popout)

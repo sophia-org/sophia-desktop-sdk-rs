@@ -65,7 +65,7 @@ impl ShellClientOptions {
             && (role != "bar"
                 || self.minimum_revision != 19
                 || self.maximum_revision != 19
-                || !matches!(self.required_capabilities, pull::REQUIRED | pull::PAIR))
+                || !pull::offered(self.required_capabilities))
         {
             return Err(ShellClientError::MissingCapability);
         }
@@ -793,7 +793,8 @@ impl FileWire {
                 self.staged.push(QueuedKind::Record);
                 Ok(vec![bytes])
             }
-            ShellContentRecord::ResourceRetire(_) => {
+            ShellContentRecord::ResourceRetire(ref retire) => {
+                let retire = retire.clone();
                 let header = self.next_header(ShellFileKind::ResourceRetire);
                 let bytes = encode_shell_file_resource_retire(
                     header,
@@ -802,6 +803,10 @@ impl FileWire {
                         record,
                     },
                 )?;
+                #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
+                if let Some(pair) = self.pull.as_mut().and_then(|p| p.pair.as_mut()) {
+                    pair.stage_retire(transaction, &retire)?;
+                }
                 self.staged.push(QueuedKind::Record);
                 Ok(vec![bytes])
             }

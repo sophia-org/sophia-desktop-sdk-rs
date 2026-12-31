@@ -20,10 +20,7 @@ pub(super) fn validate_negotiated(
         return if options.minimum_revision == 19
             && options.maximum_revision == 19
             && value.welcome.selected_revision == 19
-            && matches!(
-                options.required_capabilities,
-                super::pull::REQUIRED | super::pull::PAIR
-            )
+            && super::pull::offered(options.required_capabilities)
             && caps == options.required_capabilities | 2
             && value.limits_published
         {

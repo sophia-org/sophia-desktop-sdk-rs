@@ -9,6 +9,8 @@ mod launch;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod panel;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod pictures;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod scene;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

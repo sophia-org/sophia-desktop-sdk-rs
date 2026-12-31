@@ -95,6 +95,8 @@ picture. Even a cancelled loan needs a matching source return and write
 receipt before reuse. Ordinary single-surface clients keep their limits.
 
 On Linux x86-64, `sophia-shell-client` enables `panel-pull` by default.
+It accepts only the profile with a bar and a popout, `0x30040781`. The bar-only
+profile, `0x10040781`, still needs the `experimental-panel-pull` feature.
 Use `ShellClientOptions::panel_pull` with `ShellConnection::from_attached`
 on the authenticated shell connection. Before sending anything on the role
 or launch channel, check both with `ExclusivePanel::session_pins` and keep
