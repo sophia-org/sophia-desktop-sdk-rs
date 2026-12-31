@@ -78,6 +78,7 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         source,
         thickness,
         _channel,
+        _pins,
     } = launch;
     let limits = match receive(&mut connection)? {
         ShellContentRecord::Limits(limits) => limits,

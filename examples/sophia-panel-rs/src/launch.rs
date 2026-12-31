@@ -1,10 +1,10 @@
 //! Take the descriptors that the launcher supplied and sign in to Session.
-use sophia_image_producer::{ExclusivePanel, PullSource};
+use sophia_image_producer::ExclusivePanel;
 use sophia_launch_client::Client;
 use sophia_shell_client::{ShellClientOptions, ShellConnection};
 use std::{
     os::{
-        fd::{AsFd, AsRawFd, FromRawFd},
+        fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
         unix::net::UnixStream,
     },
     time::Duration,
@@ -13,12 +13,14 @@ use std::{
 pub type Error = Box<dyn std::error::Error>;
 const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// A signed-in panel. Dropping `_channel` would end the launch.
+/// A signed-in panel. Dropping `_channel` would end the launch. The pins name
+/// the Session process and stay open as long as the connection.
 pub struct Launch {
     pub connection: ShellConnection,
     pub source: ExclusivePanel,
     pub thickness: u32,
     pub _channel: Box<dyn std::any::Any>,
+    pub _pins: [OwnedFd; 2],
 }
 
 fn descriptor(name: &str) -> Result<i32, Error> {
@@ -59,7 +61,7 @@ pub fn start() -> Result<Launch, Error> {
     // SAFETY: geteuid has no preconditions.
     let user = unsafe { libc::geteuid() };
     // Both streams must reach the same live Session before the first request.
-    let _pins = PullSource::session_pins(role.as_fd(), relay.as_raw_fd(), user)?;
+    let pins = ExclusivePanel::session_pins(role.as_fd(), relay.as_fd(), user)?;
     let mut login = Client::with_timeout(role, relay, b"shell", b"bar", TIMEOUT)?;
     while !login.ready() {
         login.poll()?;
@@ -75,5 +77,6 @@ pub fn start() -> Result<Launch, Error> {
         source,
         thickness,
         _channel: Box::new(admitted.relay),
+        _pins: pins,
     })
 }

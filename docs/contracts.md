@@ -96,7 +96,9 @@ receipt before reuse. Ordinary single-surface clients keep their limits.
 
 On Linux x86-64, `sophia-shell-client` enables `panel-pull` by default.
 Use `ShellClientOptions::panel_pull` with `ShellConnection::from_attached`
-on the authenticated shell connection. After the bar grant, transfer the
+on the authenticated shell connection. Before sending anything on the role
+or launch channel, check both with `ExclusivePanel::session_pins` and keep
+the pins until disconnect. After the bar grant, transfer the
 single 4 MiB `ExclusivePanel` to `bind_panel_source`. Keep its inherited
 descriptor stable and respect the sole-writer requirements of
 `ExclusivePanel::inherit`.
