@@ -53,7 +53,7 @@ the single-target, full-frame subset. Host qualification remains separate.
 
 ## Host services files v1, revision 6, 2026-12-30
 
-Signed Sophia revision `a2cafbfacb405151e5a394bc908daa09c9162564` supplies
+Signed Sophia revision `acdc847e0b223fcdd5f92edc00d0916cceebc2de` supplies
 `docs/sophia-service-files.md`, `protocol/sophia-service-files-v1.kdl` and
 `protocol/golden/sophia-service-files-v1.records`. The copies in `spec/` and
 `spec/golden/` are byte for byte the same, and `spec/SHA256SUMS` checks them.
