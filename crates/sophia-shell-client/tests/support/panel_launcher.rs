@@ -248,3 +248,39 @@ fn the_source_follows_only_the_same_place() {
     assert_eq!(lend(wire, 2, 1, true), Some((picture(2, 1), 2)));
     assert!(wire.launcher_shows(picture(2, 1), next.allocation));
 }
+
+/// No request can be queued. Nothing may change.
+#[test]
+fn a_full_pipeline_refuses_without_a_trace() {
+    let mut connection = bound("launcher-full");
+    let wire = &mut connection.wire;
+    let fid = wire.pull.as_ref().unwrap().fid;
+    while wire.pipeline.lopen(fid, 0).is_ok() {}
+    assert!(wire.launcher_send(picture(1, 1)).is_err());
+    assert!(wire.launcher_rebind(&allocation(6, 2, 4)).is_err());
+    let (panel, launcher) = wire.launcher().unwrap();
+    assert!(panel.number == 0 && panel.write.is_none() && launcher.names.is_empty());
+    assert!(wire.launcher_free());
+    assert_eq!(
+        wire.launcher_allocation(),
+        Some(allocation(5, 4, 2).allocation)
+    );
+}
+
+/// ResourceReleased arrives before the write reply: the picture is gone.
+#[test]
+fn a_release_can_overtake_the_write_reply() {
+    let mut connection = bound("launcher-overtaken");
+    let wire = &mut connection.wire;
+    wire.launcher_send(picture(1, 1)).unwrap();
+    let panel = wire.pull.as_mut().unwrap();
+    panel.launcher.as_mut().unwrap().accepted().unwrap();
+    panel.phase = Phase::Released;
+    give_back(wire, 1, 1);
+    let panel = wire.pull.as_mut().unwrap();
+    let tag = panel.write.unwrap();
+    assert!(panel.reply(tag, &Reply::Write(128)).unwrap());
+    assert_eq!(wire.launcher_settle(), None);
+    assert!(wire.launcher_free());
+    assert_eq!(lend(wire, 1, 2, true), Some((picture(1, 2), 2)));
+}

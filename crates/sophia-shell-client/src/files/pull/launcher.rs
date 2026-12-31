@@ -164,13 +164,26 @@ impl FileWire {
         {
             return Err(INVALID);
         }
-        self.launcher_send(resource)
+        self.launcher_send(resource).inspect_err(|_| {
+            // Nothing was queued: the drawing goes back to the caller.
+            if let Some(panel) = &mut self.pull
+                && let Some(back) = panel.loans.lend(extent(panel.binding))
+            {
+                *fill = back;
+            }
+        })
     }
-    /// The source is back and the name was checked.
+    /// The source is back and the name was checked. An error changes nothing.
     fn launcher_send(&mut self, resource: ContentResourceId) -> Result<(), Error> {
         let panel = self.pull.as_mut().ok_or(INVALID)?;
         let launcher = panel.launcher.as_mut().ok_or(INVALID)?;
-        panel.number = panel.number.checked_add(1).ok_or(INVALID)?;
+        let number = panel.number.checked_add(1).ok_or(INVALID)?;
+        let frame = panel.binding.frame(number, resource);
+        panel.write = Some(
+            self.pipeline
+                .write(panel.fid, 0, &frame.offer(panel.topology))?,
+        );
+        panel.number = number;
         launcher.names.insert(
             resource.id,
             Name {
@@ -180,12 +193,7 @@ impl FileWire {
             },
         );
         launcher.offered = Some(resource);
-        let frame = panel.binding.frame(panel.number, resource);
         panel.phase = Phase::Request(frame);
-        panel.write = Some(
-            self.pipeline
-                .write(panel.fid, 0, &frame.offer(panel.topology))?,
-        );
         Ok(())
     }
 

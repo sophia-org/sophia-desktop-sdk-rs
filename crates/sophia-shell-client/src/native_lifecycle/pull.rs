@@ -147,8 +147,9 @@ impl NativeLauncherSession {
     /// and starts at generation 1. Each reuse adds exactly 1, also after a
     /// cancel and in a later opening. An id is free again after
     /// ResourceReleased. A connection has at most 16 ids, or fewer if Session
-    /// grants fewer. Refused once the opening has closed; the drawing then
-    /// stays with the caller.
+    /// grants fewer. Refused once the opening has closed, or while too many
+    /// requests wait for a reply, which passes after dispatch. After any
+    /// refusal the drawing stays with the caller.
     pub fn pull_offer(
         &mut self,
         fill: &mut OwnedRingSlotFill,
