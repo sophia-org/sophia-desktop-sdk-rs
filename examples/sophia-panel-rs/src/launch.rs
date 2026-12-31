@@ -2,6 +2,7 @@
 use sophia_image_producer::ExclusivePanel;
 use sophia_launch_client::Client;
 use sophia_shell_client::{ShellClientOptions, ShellConnection};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     os::{
         fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
@@ -79,4 +80,26 @@ pub fn start() -> Result<Launch, Error> {
         _channel: Box::new(admitted.relay),
         _pins: pins,
     })
+}
+
+static STOPPING: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn stop(_: libc::c_int) {
+    STOPPING.store(true, Ordering::Relaxed);
+}
+
+/// Session asks a component to stop with SIGTERM and expects a clean exit.
+#[allow(unsafe_code)]
+pub fn stop_on_sigterm() {
+    // SAFETY: the handler only stores to an atomic, which is signal safe.
+    unsafe {
+        libc::signal(
+            libc::SIGTERM,
+            stop as extern "C" fn(libc::c_int) as libc::sighandler_t,
+        );
+    }
+}
+
+pub fn stopping() -> bool {
+    STOPPING.load(Ordering::Relaxed)
 }

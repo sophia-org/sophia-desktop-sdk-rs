@@ -1,6 +1,6 @@
 //! One owner for the bar, its popout and every picture of both.
 use crate::{
-    launch::{Error, Launch},
+    launch::{Error, Launch, stopping},
     scene,
 };
 use sophia_shell_client::{
@@ -8,12 +8,15 @@ use sophia_shell_client::{
     FrameStream, FrameStreamState, JournalRecord, RingUpload, ShellConnection, Ticket,
 };
 use sophia_shell_protocol::{
-    shell_files::{ShellFrameCommit, ShellFrameRecord, ShellFrameRetire, ShellFrameStreamKey},
+    shell_files::{
+        ShellFileKind, ShellFrameCommit, ShellFrameRecord, ShellFrameRetire, ShellFrameStreamKey,
+    },
     *,
 };
 use std::time::{Duration, Instant};
 
 const REPLY: Duration = Duration::from_secs(5);
+const RETRY: Duration = Duration::from_secs(1);
 const POPOUT_SIZE: (u32, u32) = (240, 160);
 // Allocation requests, their answers and frame outcomes.
 const CREATE: u16 = 1;
@@ -24,6 +27,7 @@ const RELEASED: u16 = 3;
 const INVALIDATED: u16 = 4;
 const PREPARED: u16 = 1;
 const PRESENTED: u16 = 2;
+const REJECTED: u16 = 3;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Use {
@@ -65,6 +69,8 @@ struct Panel {
     /// The bar and popout pictures of the frame that Session is deciding on.
     frame: Option<(usize, Option<usize>)>,
     tickets: Vec<Ticket>,
+    /// While locked, Session cancels every frame. Try again now and then.
+    retry_at: Option<Instant>,
     open: bool,
     bar_dirty: bool,
     next: u64,
@@ -138,13 +144,14 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         loan: None,
         frame: None,
         tickets: Vec::new(),
+        retry_at: None,
         open: false,
         bar_dirty: true,
         next: 2,
         generation: 1,
         epoch: 0,
     };
-    loop {
+    while !stopping() {
         panel.connection.poll_io()?;
         panel.check_tickets()?;
         while panel.event()? {}
@@ -158,6 +165,7 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         }
         panel.connection.wait_for_io(Duration::from_secs(1))?;
     }
+    Ok(())
 }
 
 fn receive(connection: &mut ShellConnection) -> Result<ShellContentRecord, Error> {
@@ -286,6 +294,8 @@ impl Panel {
             .popout
             .as_ref()
             .is_some_and(|p| !p.dismissed && p.grant.allocation == action.allocation);
+        // A press outside the popout. Session takes the space back by itself.
+        let dismissed = popout && action.kind == 2;
         let accepted = eligible && (popout || action.allocation == self.bar.allocation);
         self.send(ShellContentRecord::ActionAck(ContentActionAck {
             grant: action.grant,
@@ -298,18 +308,26 @@ impl Panel {
             target_generation: action.target_generation,
             action_id: action.action_id,
             event_id: action.event_id,
-            disposition: if accepted { 1 } else { 2 },
+            disposition: if accepted || dismissed { 1 } else { 2 },
         }))?;
         if eligible {
             self.lifecycle.finish_action(action.event_id);
         }
+        if dismissed {
+            self.show(false);
+            eprintln!("dismissal asks popout closed");
+        }
         if accepted {
+            self.retry_at = None;
             self.show(!popout && !self.open);
             eprintln!(
                 "click {} wants popout {}",
                 if popout { "popout" } else { "bar" },
                 if self.open { "open" } else { "closed" }
             );
+        }
+        if !accepted && !dismissed {
+            eprintln!("click was stale");
         }
         Ok(())
     }
@@ -320,6 +338,7 @@ impl Panel {
     }
 
     fn allocation(&mut self, result: ContentAllocationResult) -> Result<(), Error> {
+        self.retry_at = None;
         if result.status == INVALIDATED {
             let popout = self
                 .popout
@@ -327,8 +346,6 @@ impl Panel {
                 .filter(|p| p.grant.allocation == result.allocation)
                 .ok_or("Session took back the bar")?;
             popout.dismissed = true;
-            // A release that was already on its way will not be answered twice.
-            self.asked = None;
             self.connection.release_panel_popout(result.allocation)?;
             self.show(false);
             eprintln!("popout dismissed by Session");
@@ -354,6 +371,8 @@ impl Panel {
                 eprintln!("popout refused reason {}", result.reason);
                 self.show(false);
             }
+            // The release crossed Session's own dismissal. The space is gone.
+            (RELEASE, REFUSED) if self.popout.as_ref().is_some_and(|p| p.dismissed) => {}
             (RELEASE, RELEASED) => {
                 self.connection.release_panel_popout(result.allocation)?;
                 self.popout = None;
@@ -384,6 +403,7 @@ impl Panel {
                 if kind != PRESENTED {
                     // Pictures accepted for it are still ours to use or give up.
                     eprintln!("frame not shown reason {reason}");
+                    self.retry_at = Some(Instant::now() + RETRY);
                     return Ok(());
                 }
                 self.epoch = epoch;
@@ -403,12 +423,36 @@ impl Panel {
                     }
                 );
             }
+            // The frame crossed the stream's expiry. Its pictures are still ours.
+            ShellFrameRecord::Refused {
+                transaction,
+                grant,
+                output,
+                candidate_generation,
+                request_kind: ShellFileKind::FrameCommit,
+                reason,
+                ..
+            } => {
+                let outcome = ContentCandidateOutcome {
+                    grant,
+                    candidate_generation,
+                    output,
+                    kind: REJECTED,
+                    reason,
+                    presentation_epoch: 0,
+                    work_area_generation: 0,
+                    wm_commit_generation: 0,
+                };
+                self.lifecycle
+                    .dispatch(transaction, ShellContentRecord::CandidateOutcome(outcome))
+                    .map_err(|e| format!("frame order: {e:?}"))?;
+                self.frame = None;
+                eprintln!("frame refused reason {reason}");
+            }
             ShellFrameRecord::Refused { reason, .. } => {
                 return Err(format!("Session refused the frame stream: {reason}").into());
             }
-            ShellFrameRecord::Closed { .. } => {
-                return Err("Session closed the frame stream".into());
-            }
+            // Session closes a stream that idles. `commit` opens the next one.
             _ => {}
         }
         Ok(())
@@ -574,6 +618,9 @@ impl Panel {
     }
 
     fn commit(&mut self, bar: usize, popout: Option<usize>) -> Result<(), Error> {
+        if self.retry_at.is_some_and(|at| Instant::now() < at) {
+            return Ok(());
+        }
         match self.stream.state() {
             FrameStreamState::Closed => {
                 let transaction = self.transaction();

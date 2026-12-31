@@ -109,6 +109,17 @@ until `panel_popout_ready` before painting. On dismissal use
 Wait for ResourceReleased before reusing its resource ID. The separate
 panel frame codec accepts the pair only on this negotiated path.
 
+`examples/sophia-panel-rs` is a complete client: one bar and one popout. On
+2026-12-31 it ran against a live Session, built from Sophia `d7aec6cc7` with
+`native-pixel-popout`, in a disposable virtual machine with one 1280x800 output.
+It opened and closed its popout by click, by a press outside it and by a lock,
+came back after unlock and left at logout.
+
+Expect these from a live Session. It closes a frame stream whose credit goes
+unused, so open the next one when a frame is ready. It cancels every frame while
+locked, so wait before trying again. A press outside the popout arrives as an
+`Action` of kind 2, to acknowledge.
+
 With default features disabled, enable `panel-pull` explicitly to use
 this adapter. The older `experimental-panel-pull` feature also enables the
 ST1 fixture. Neither feature grants the client a role or a source.
