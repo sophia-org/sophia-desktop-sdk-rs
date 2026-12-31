@@ -16,7 +16,7 @@ draft for pointer input and overlays (t535 and t537). The copies in
 and all five `protocol/golden/sophia-shell-r20-*.tsv` tables byte for byte.
 `spec/SHA256SUMS` covers all seven files.
 
-This SDK does not implement revision 20. Earlier revisions are unchanged.
+This import adds no code. Earlier revisions are unchanged.
 
 ## What closes a popout, 2026-12-30
 
