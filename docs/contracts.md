@@ -159,4 +159,6 @@ pointer events and actions in order, `enqueue_pointer_ack` acknowledges what was
 taken, and `enqueue_pointer_answer` answers an action that is still held.
 Everything else keeps the revision 19 records, and any other answer from the host
 ends the connection. Its tests use a scripted host. It has not run against a
-Session.
+Session. The same feature of `sophia-panel-rs` turns the example panel into one
+slider that takes the wheel and a drag, for a disposable desktop only. It prints
+each record and ack.
