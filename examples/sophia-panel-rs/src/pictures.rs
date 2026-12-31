@@ -66,9 +66,11 @@ impl Pictures {
     }
 
     /// How long the panel may sleep without missing the end of a pause.
-    pub fn sleep(&self, now: Instant) -> Duration {
+    /// `checked` is a time before the panel last looked for something to do. A
+    /// pause that ended since then may not have been noticed.
+    pub fn sleep(&self, checked: Instant, now: Instant) -> Duration {
         match self.pause {
-            Some((at, _)) if now < at => RETRY.min(at - now),
+            Some((at, _)) if checked < at => RETRY.min(at.saturating_duration_since(now)),
             _ => RETRY,
         }
     }
@@ -90,7 +92,8 @@ impl Pictures {
         self.pause = Some((now + RETRY, pause));
     }
 
-    pub fn presented(&mut self) {
+    /// The frame was shown, refused or cancelled for another reason.
+    pub fn attempt_ended(&mut self) {
         self.hurried = false;
     }
 

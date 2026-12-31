@@ -74,11 +74,15 @@ fn a_cancelled_cleanup_waits_in_full_and_one_click_brings_it_forward_once() {
     const MS: Duration = Duration::from_millis(1);
     let (mut pictures, status) = lent(false);
     let now = Instant::now();
-    assert_eq!(pictures.sleep(now), RETRY);
+    assert_eq!(pictures.sleep(now, now), RETRY);
     pictures.cleanup_cancelled(now);
     // The panel wakes when the pause ends, whatever woke it before.
-    assert_eq!(pictures.sleep(now + RETRY - MS), MS);
-    assert_eq!(pictures.sleep(now + RETRY), RETRY);
+    let end = now + RETRY;
+    assert_eq!(pictures.sleep(end - MS, end - MS), MS);
+    // It ended after the panel last looked, so the panel looks again at once.
+    assert_eq!(pictures.sleep(end - MS, end), Duration::ZERO);
+    assert_eq!(pictures.sleep(end - MS, end + MS), Duration::ZERO);
+    assert_eq!(pictures.sleep(end, end), RETRY);
     // No allocation answer, popout click or cancelled picture moves the end.
     pictures.resume(false, now);
     pictures.status(&status, now + 500 * MS).unwrap();
@@ -95,7 +99,12 @@ fn a_cancelled_cleanup_waits_in_full_and_one_click_brings_it_forward_once() {
     pictures.cleanup_cancelled(now + RETRY);
     pictures.resume(true, now + RETRY);
     assert!(!pictures.waiting(now + RETRY));
-    pictures.presented();
+    // An attempt that ended in any other way does not make the next wait full.
+    pictures.attempt_ended();
+    pictures.cleanup_cancelled(now + RETRY);
+    pictures.resume(true, now + RETRY);
+    assert!(!pictures.waiting(now + RETRY));
+    pictures.attempt_ended();
     // The panel's own pause ends as before.
     pictures.turned_down(now + RETRY);
     assert!(pictures.waiting(now + RETRY));

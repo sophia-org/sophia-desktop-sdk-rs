@@ -143,6 +143,7 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         while panel.event()? {}
         #[cfg(feature = "experimental-target-pointer")]
         panel.acknowledge()?;
+        let checked = Instant::now();
         panel.advance()?;
         if panel
             .asked
@@ -151,7 +152,7 @@ pub fn run(launch: Launch) -> Result<(), Error> {
         {
             return Err("Session did not answer an allocation request".into());
         }
-        let sleep = panel.pictures.sleep(Instant::now());
+        let sleep = panel.pictures.sleep(checked, Instant::now());
         panel.connection.wait_for_io(sleep)?;
     }
     Ok(())
@@ -403,11 +404,12 @@ impl Panel {
                     if cleanup && (kind, reason) == (REJECTED, 11) {
                         self.pictures.cleanup_cancelled(Instant::now());
                     } else {
+                        self.pictures.attempt_ended();
                         self.pictures.turned_down(Instant::now());
                     }
                     return Ok(());
                 }
-                self.pictures.presented();
+                self.pictures.attempt_ended();
                 self.epoch = epoch;
                 for (i, picture) in self.pictures.list.iter_mut().enumerate() {
                     if i == bar || Some(i) == popout {
@@ -449,6 +451,7 @@ impl Panel {
                     .dispatch(transaction, ShellContentRecord::CandidateOutcome(outcome))
                     .map_err(|e| format!("frame order: {e:?}"))?;
                 self.frame = None;
+                self.pictures.attempt_ended();
                 self.pictures.turned_down(Instant::now());
                 eprintln!("frame refused reason {reason}");
             }
