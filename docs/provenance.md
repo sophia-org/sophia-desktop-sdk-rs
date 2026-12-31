@@ -1,5 +1,18 @@
 # Provenance
 
+## Shell revision 20 draft, 2026-12-30
+
+Signed Sophia commit `c1b2a8133e2e64a71c020dc5ca145d994cefed6a` supplies
+`docs/sophia-shell-r20.md`, `protocol/sophia-shell-r20.kdl` and the five
+`protocol/golden/sophia-shell-r20-*.tsv` files: selection, limits, scene,
+overlay and pointer. The copies in `spec/` and `spec/golden/` are byte for byte
+the same, and `spec/SHA256SUMS` checks them.
+
+This is a contract draft for target pointer input and the overlay (Sophia t535
+and t537). No library source changes, and this SDK does not support revision
+20. The files for earlier revisions are unchanged. The commit must reach
+Sophia's master by a merge, so that its id stays the same.
+
 ## What closes a popout, 2026-12-30
 
 Signed Sophia commit `53264eb50ff4134e4dc3232277965366d8bffee3` supplies
