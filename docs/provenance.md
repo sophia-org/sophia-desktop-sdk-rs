@@ -8,6 +8,15 @@ The two Markdown documents, two KDL layouts and three golden tables
 in `spec/` match Sophia's copies byte for byte. Their digests are in
 `spec/SHA256SUMS`. The library and the earlier contract copies are unchanged.
 
+## Shell revision 20 pointer clarifications, 2026-12-31
+
+Signed Sophia commit `665dd714f1da8298a11d0db61bc4ece447459d81` supplies the
+current copies of the seven draft files named below, byte for byte. It states
+when hover is cleared and named again under a still pointer, what a press
+captures, which reasons each outcome takes and how an action is cancelled. No
+layout and no earlier fixture row changes. Sophia has not landed this commit
+yet, so do not publish this import before it does.
+
 ## Shell revision 20 draft, 2026-12-31
 
 Signed Sophia merge `61e376da4e080400ad97dfbb9ef6db52206ca037` supplies the

@@ -384,7 +384,7 @@ fn every_flag_set_of_the_pointer_table() {
             }
         }
     }
-    assert_eq!((sets, refused), (72, 9));
+    assert_eq!((sets, refused), (94, 9));
 }
 
 #[test]
