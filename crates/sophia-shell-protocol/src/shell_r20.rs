@@ -1,11 +1,13 @@
-//! Draft shell revision 20, selection and Limits only
-//! (`spec/sophia-shell-r20.md`). No client offers the revision. The revision 19
+//! Draft shell revision 20: selection, Limits and the pointer records of
+//! `TARGET_POINTER` (`spec/sophia-shell-r20.md`). No client offers the revision. The revision 19
 //! codec checks the first 264 bytes of Limits and stays as it is.
 use crate::shell_files::{
     SHELL_FILE_HEADER_BYTES, ShellFileCodecError, ShellFileHeader, ShellFileNegotiated,
     ShellFilePayloadError, decode_shell_file_limits, encode_shell_file_limits,
 };
 use crate::{ContentLimits, ShellV1ClientHello};
+
+pub mod pointer;
 
 pub const REVISION: u16 = 20;
 pub const BASE: u64 = 0x3004_0781;

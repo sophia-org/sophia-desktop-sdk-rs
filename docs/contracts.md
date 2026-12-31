@@ -134,13 +134,17 @@ describes requests for a named opening. Their layouts and golden tables
 are included for review. This SDK implements neither draft. It does not
 offer shell revision 21 or issue admin version 2 commands.
 
-## Shell revision 20, selection and Limits only
+## Shell revision 20, selection, Limits and pointer records
 
 The [revision 20 draft](../spec/sophia-shell-r20.md), its
 [layout](../spec/sophia-shell-r20.kdl) and its golden tables
 `spec/golden/sophia-shell-r20-*.tsv` are pinned copies. A hidden codec
 needs the `experimental-shell-r20` feature of `sophia-shell-protocol`, off by
 default.
-It covers the four selections and the 296-byte Limits object, tested against
-the selection and Limits tables. Pointer events, overlays and the larger scene
-have no codec. No client here offers revision 20, and no Sophia host accepts it.
+It covers the four selections, the 296-byte Limits object and `TARGET_POINTER`:
+target flags, the five pointer events, `PointerAck`, `Action` of kind 4, and what
+a client keeps of hover, press and unacknowledged records. The tests use the
+selection and Limits tables, every field of the pointer records in the layout and
+the target flags of every pointer row. No table row runs against a Session.
+Overlays and the larger scene have no codec, so no commit can carry the flags
+yet. No client here offers revision 20, and no Sophia host accepts it.
