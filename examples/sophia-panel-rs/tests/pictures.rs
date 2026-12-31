@@ -79,6 +79,10 @@ fn a_cancelled_cleanup_waits_in_full_and_one_click_brings_it_forward_once() {
     // The panel wakes when the pause ends, whatever woke it before.
     let end = now + RETRY;
     assert_eq!(pictures.sleep(end - MS, end - MS), MS);
+    // The pause keeps its last fraction of a millisecond, and the sleep covers it.
+    let last = end - Duration::from_nanos(1);
+    assert!(pictures.waiting(last) && !pictures.waiting(end));
+    assert_eq!(pictures.sleep(last, last), Duration::from_nanos(1));
     // It ended after the panel last looked, so the panel looks again at once.
     assert_eq!(pictures.sleep(end - MS, end), Duration::ZERO);
     assert_eq!(pictures.sleep(end - MS, end + MS), Duration::ZERO);

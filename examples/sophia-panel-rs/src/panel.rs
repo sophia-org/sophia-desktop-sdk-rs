@@ -2,6 +2,7 @@
 use crate::{
     launch::{Error, Launch, stopping},
     pictures::{Picture, Pictures, Use},
+    rest::rest,
     scene,
 };
 use sophia_shell_client::{
@@ -153,7 +154,7 @@ pub fn run(launch: Launch) -> Result<(), Error> {
             return Err("Session did not answer an allocation request".into());
         }
         let sleep = panel.pictures.sleep(checked, Instant::now());
-        panel.connection.wait_for_io(sleep)?;
+        rest(&mut panel.connection, sleep)?;
     }
     Ok(())
 }
@@ -247,7 +248,6 @@ impl Panel {
         }
         self.connection.consume_journal_event()?;
         self.connection.poll_io()?;
-        while self.connection.take_indicators()?.is_some() {}
         Ok(true)
     }
 
