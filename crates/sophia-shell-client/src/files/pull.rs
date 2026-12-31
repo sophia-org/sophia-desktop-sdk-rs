@@ -13,6 +13,20 @@ use std::time::Instant;
 
 pub(super) const REQUIRED: u64 = 0x1004_0781;
 pub(super) const PAIR: u64 = 0x3004_0781;
+
+impl crate::ShellClientOptions {
+    /// Exact revision 19 offer for a protected bar and one optional popout.
+    /// Use [`ShellConnection::from_attached`] on the authenticated connection.
+    pub const fn panel_pull(handshake_timeout: std::time::Duration) -> Self {
+        Self {
+            minimum_revision: 19,
+            maximum_revision: 19,
+            required_capabilities: PAIR,
+            handshake_timeout,
+        }
+    }
+}
+
 pub(super) fn selected(caps: u64) -> bool {
     caps == REQUIRED | 2 || caps == PAIR | 2
 }
