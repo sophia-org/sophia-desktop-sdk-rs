@@ -125,6 +125,19 @@ impl Place {
         action_id: 0,
     };
 
+    fn of(action: &ContentAction) -> Self {
+        Self {
+            output: action.output,
+            candidate_generation: action.candidate_generation,
+            presentation_epoch: action.presentation_epoch,
+            interaction_generation: action.interaction_generation,
+            allocation: action.allocation,
+            target_id: action.target_id,
+            target_generation: action.target_generation,
+            action_id: action.action_id,
+        }
+    }
+
     fn is_full(&self) -> bool {
         ![
             self.output.id,
@@ -636,25 +649,37 @@ impl PointerState {
         let wrong = ShellFilePayloadError::Value;
         match event.value {
             PointerValue::Hover { over, sequence, .. } => {
-                require(self.limits.hover_granted, wrong)?;
+                // A press keeps hover on its own target.
+                require(
+                    self.limits.hover_granted
+                        && over
+                            .zip(self.press())
+                            .is_none_or(|(over, press)| same_target(&over, &press)),
+                    wrong,
+                )?;
                 self.receive(AckKind::Hover, sequence)?;
                 self.hover = over;
             }
             PointerValue::Press { place, press_id } => {
                 require(
-                    self.limits.press_granted && self.press.is_none() && press_id > self.last_press,
+                    self.limits.press_granted
+                        && self.press.is_none()
+                        && press_id > self.last_press
+                        && self.current(&place),
                     wrong,
                 )?;
                 self.last_press = press_id;
                 self.press = Some((place, DragValues::None));
             }
-            PointerValue::PressEnd { press_id, .. } => {
+            PointerValue::PressEnd {
+                press_id, outcome, ..
+            } => {
                 // The final value comes before the end.
                 require(
                     press_id == self.last_press
-                        && self
-                            .press
-                            .is_some_and(|(_, values)| values != DragValues::Some),
+                        && self.press.is_some_and(|(place, values)| {
+                            values != DragValues::Some && (outcome != 1 || self.current(&place))
+                        }),
                     wrong,
                 )?;
                 self.press = None;
@@ -684,8 +709,15 @@ impl PointerState {
                 };
                 self.press = Some((place, values));
             }
-            PointerValue::Steps { sequence, .. } => {
-                require(self.limits.press_granted, wrong)?;
+            PointerValue::Steps {
+                place, sequence, ..
+            } => {
+                require(
+                    self.limits.press_granted
+                        && self.current(&place)
+                        && self.press().is_none_or(|press| same_target(&press, &place)),
+                    wrong,
+                )?;
                 self.receive(AckKind::Steps, sequence)?;
             }
         }
@@ -731,6 +763,11 @@ impl PointerState {
             self.held.len() < self.limits.base.max_pending_actions as usize,
             ShellFilePayloadError::Value,
         )?;
+        // A dismissal is not about the pointer.
+        require(
+            action.kind == 2 || self.current(&Place::of(action)),
+            ShellFilePayloadError::Value,
+        )?;
         self.held.push(action.clone());
         self.last_event = action.event_id;
         Ok(true)
@@ -740,6 +777,11 @@ impl PointerState {
     /// none when it is not held and no ack may be sent.
     pub fn answer(&mut self, event_id: u64) -> Option<ContentAction> {
         self.held(event_id).map(|i| self.held.swap_remove(i))
+    }
+
+    /// Before a record about a target, hover names it or nothing.
+    fn current(&self, place: &Place) -> bool {
+        self.hover.is_none_or(|hover| same_target(&hover, place))
     }
 
     fn held(&self, event_id: u64) -> Option<usize> {
@@ -770,6 +812,14 @@ impl PointerState {
         *received = sequence;
         Ok(())
     }
+}
+
+/// A repaint may change the other fields of a place.
+fn same_target(a: &Place, b: &Place) -> bool {
+    a.output == b.output
+        && a.allocation == b.allocation
+        && a.target_id == b.target_id
+        && a.target_generation == b.target_generation
 }
 
 fn index(kind: AckKind) -> usize {

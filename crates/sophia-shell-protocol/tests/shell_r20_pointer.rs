@@ -537,9 +537,13 @@ fn a_client_follows_the_records() {
     assert_eq!(tell(&mut s, left(1, 3)), (None, Some(28)));
     assert_eq!(tell(&mut s, over(OTHER, 4)), (Some(28), Some(28)));
     assert_eq!(tell(&mut s, end(1, 1, 0)), (Some(28), None));
-    s.action(&action(7, 1)).unwrap();
+    let mut on_other = action(7, 1);
+    assert!(s.action(&on_other).is_err()); // hover is on another target
+    on_other.target_id = 28;
+    s.action(&on_other).unwrap();
     // A cancel repeats the id, and says nothing about the pointer.
-    s.action(&action(7, 3)).unwrap();
+    on_other.kind = 3;
+    s.action(&on_other).unwrap();
     assert_eq!(s.hover(), Some(OTHER));
     assert_eq!(acks(&mut s), [(1, 4)]);
     assert_eq!(acks(&mut s), []);
@@ -549,21 +553,22 @@ fn a_client_follows_the_records() {
         id += 1;
         s.event(&event(id, value)).unwrap();
     };
+    tell(&mut s, over(PLACE, 5));
     tell(&mut s, press(PLACE, 2));
     tell(&mut s, drag(2, 0, false, 1));
     tell(&mut s, drag(2, 256, true, 2));
     tell(&mut s, end(2, 1, 0));
     tell(&mut s, steps(1));
-    assert_eq!(acks(&mut s), [(2, 2), (3, 1)]);
+    assert_eq!(acks(&mut s), [(1, 5), (2, 2), (3, 1)]);
     // lock-while-pressed: afterwards nothing is hovered or pressed.
-    tell(&mut s, press(OTHER, 5));
-    tell(&mut s, left(8, 5));
+    tell(&mut s, press(PLACE, 5));
+    tell(&mut s, left(8, 6));
     tell(&mut s, end(5, 3, 8));
     assert_eq!((s.hover(), s.press()), (None, None));
     // secondary-release and a dismissal take new ids.
-    s.action(&action(16, 4)).unwrap();
-    s.action(&action(17, 2)).unwrap();
-    assert_eq!(acks(&mut s), [(1, 5)]);
+    s.action(&action(17, 4)).unwrap();
+    s.action(&action(18, 2)).unwrap();
+    assert_eq!(acks(&mut s), [(1, 6)]);
 }
 
 #[test]
@@ -612,6 +617,32 @@ fn a_client_refuses_what_session_may_not_send() {
     let mut stale = action(6, 1);
     stale.grant.connection_epoch = 9;
     assert!(s.action(&stale).is_err());
+
+    // Hover has to be current: on the record's target, or on none.
+    let mut s = PointerState::new(&limits(true, true, true));
+    s.event(&event(1, over(OTHER, 1))).unwrap();
+    refuse(&s, event(2, press(PLACE, 1)));
+    refuse(&s, event(2, steps(1)));
+    assert!(s.action(&action(2, 1)).is_err());
+    assert!(s.action(&action(2, 4)).is_err());
+    s.action(&action(2, 2)).unwrap(); // a dismissal needs none
+    // A repaint changes the rest of the place, not the target.
+    let repainted = Place {
+        candidate_generation: 90,
+        presentation_epoch: 91,
+        ..OTHER
+    };
+    s.event(&event(3, press(repainted, 1))).unwrap();
+    // During a press, hover and steps are about its target only.
+    refuse(&s, event(4, over(PLACE, 2)));
+    s.event(&event(4, left(1, 2))).unwrap();
+    refuse(&s, event(5, over(PLACE, 3)));
+    refuse(&s, event(5, steps(1)));
+    let mut on_other = steps(1);
+    if let PointerValue::Steps { place, .. } = &mut on_other {
+        *place = OTHER;
+    }
+    s.event(&event(5, on_other)).unwrap();
 
     // Each permission by itself.
     let (hover, press_only) = (limits(true, false, false), limits(false, true, false));
