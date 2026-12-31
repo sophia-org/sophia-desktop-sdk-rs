@@ -154,7 +154,7 @@ pub fn run(launch: Launch) -> Result<(), Error> {
             return Err("Session did not answer an allocation request".into());
         }
         let sleep = panel.pictures.sleep(checked, Instant::now());
-        rest(&mut panel.connection, sleep)?;
+        rest(&mut panel.connection, panel.facts.facts_generation, sleep)?;
     }
     Ok(())
 }
@@ -238,7 +238,7 @@ impl Panel {
                 let record = record.clone();
                 self.frame_event(record)?;
             }
-            // Workspace indicators, which this panel does not draw.
+            // `rest` takes the object itself.
             JournalRecord::ObjectPublished(_) | JournalRecord::IndicatorOutcome(..) => {}
             #[cfg(feature = "experimental-target-pointer")]
             JournalRecord::Pointer(input) => {
@@ -270,9 +270,6 @@ impl Panel {
                 self.pictures.released(released.resource)?;
             }
             ShellContentRecord::AllocationResult(result) => self.allocation(result)?,
-            ShellContentRecord::OutputFacts(_) => {
-                return Err("the outputs changed, so the panel must start again".into());
-            }
             ShellContentRecord::Action(action)
                 if seen.action != Some(ContentActionDispatch::Cancelled) =>
             {
