@@ -134,7 +134,7 @@ describes requests for a named opening. Their layouts and golden tables
 are included for review. This SDK implements neither draft. It does not
 offer shell revision 21 or issue admin version 2 commands.
 
-## Shell revision 20, selection, Limits and pointer records
+## Shell revision 20, selection, Limits, scenes and pointer records
 
 The [revision 20 draft](../spec/sophia-shell-r20.md), its
 [layout](../spec/sophia-shell-r20.kdl) and its golden tables
@@ -143,8 +143,10 @@ needs the `experimental-shell-r20` feature of `sophia-shell-protocol`, off by
 default.
 It covers the four selections, the 296-byte Limits object and `TARGET_POINTER`:
 target flags, the five pointer events, `PointerAck`, `Action` of kind 4, and what
-a client keeps of hover, press and unacknowledged records. The tests use the
-selection and Limits tables, every field of the pointer records in the layout and
-the target flags of every pointer row. No table row runs against a Session.
-Overlays and the larger scene have no codec, so no commit can carry the flags
-yet. No client here offers revision 20, and no Sophia host accepts it.
+a client keeps of hover, press, unacknowledged records and held actions. It also
+covers the `FrameCommit` of a bar and its popout, with target flags and up to 128
+targets. The tests use the selection and Limits tables, every field of the
+pointer records in the layout, the target flags of every pointer row and the
+scene rows without an overlay. No table row runs against a Session. Overlays have
+no codec, and neither does a scene of three surfaces.
+No client here offers revision 20, and no Sophia host accepts it.

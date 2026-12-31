@@ -36,8 +36,10 @@ const OTHER: Place = Place {
 };
 
 fn limits(hover: bool, press: bool, drag: bool) -> Limits {
+    let mut base = ContentLimits::prototype(GRANT);
+    base.max_pending_actions = 3;
     Limits {
-        base: ContentLimits::prototype(GRANT),
+        base,
         hover_granted: hover,
         press_granted: press,
         drag_granted: drag,
@@ -291,6 +293,27 @@ fn values_arrive_unchanged() {
         let mut changed = bytes.clone();
         changed[H + at] = 1;
         assert!(PointerEvent::decode(&changed).is_err());
+    }
+}
+
+/// Released has reason 0. Cancelled has 2 to 8: reason 1 is for hover only.
+#[test]
+fn press_end_reasons() {
+    let mut bytes = event(21, end(1, 3, 6)).encode().unwrap();
+    for outcome in 0..=4 {
+        for reason in 0..=9 {
+            let valid = match outcome {
+                1 | 2 => reason == 0,
+                3 => (2..=8).contains(&reason),
+                _ => false,
+            };
+            let sent = event(21, end(1, outcome, reason));
+            assert_eq!(sent.encode().is_ok(), valid, "{outcome} {reason}");
+            put(&mut bytes, H + 40, outcome.into(), 2);
+            put(&mut bytes, H + 42, reason.into(), 2);
+            let decoded = PointerEvent::decode(&bytes).ok();
+            assert_eq!(decoded, valid.then_some(sent), "{outcome} {reason}");
+        }
     }
 }
 
@@ -599,4 +622,59 @@ fn a_client_refuses_what_session_may_not_send() {
     refuse(&s, event(1, over(PLACE, 1)));
     s.event(&event(1, press(PLACE, 1))).unwrap();
     refuse(&s, event(2, drag(1, 0, true, 1)));
+}
+
+/// A cancel has the event_id and identity of its action. It takes no new id,
+/// gets no ack and leaves the order of ids alone.
+#[test]
+fn a_cancel_names_its_action() {
+    let mut s = PointerState::new(&limits(true, true, false));
+    for (id, kind) in [(1, 1), (2, 2), (3, 4)] {
+        assert_eq!(s.action(&action(id, kind)), Ok(true));
+    }
+    let before = format!("{s:?}");
+    // Three are held, which is every place.
+    assert!(s.action(&action(4, 1)).is_err());
+    let changes: [fn(&mut ContentAction); 12] = [
+        |a| a.output.id ^= 64,
+        |a| a.output.generation ^= 64,
+        |a| a.candidate_generation ^= 64,
+        |a| a.presentation_epoch ^= 64,
+        |a| a.interaction_generation ^= 64,
+        |a| a.allocation.id ^= 64,
+        |a| a.allocation.generation ^= 64,
+        |a| a.target_id ^= 64,
+        |a| a.target_generation ^= 64,
+        |a| a.action_id ^= 64,
+        |a| a.grant.connection_epoch ^= 64,
+        |a| a.grant.content_grant_epoch ^= 64,
+    ];
+    for change in changes {
+        let mut cancel = action(1, 3);
+        change(&mut cancel);
+        assert!(s.action(&cancel).is_err(), "{cancel:?}");
+    }
+    // Never issued, no id, and the dismissal has no target.
+    for id in [4, 0, 2] {
+        assert!(s.action(&action(id, 3)).is_err(), "{id}");
+    }
+    assert_eq!(format!("{s:?}"), before);
+    // Its reason is its own.
+    let mut cancel = action(1, 3);
+    cancel.reason = 8;
+    assert_eq!(s.action(&cancel), Ok(true));
+    assert_eq!(s.answer(1), None);
+    assert_eq!(acks(&mut s), []);
+    let mut cancel = action(2, 2);
+    cancel.kind = 3;
+    assert_eq!(s.action(&cancel), Ok(true));
+    // An answer that crosses with the cancel, and a second answer.
+    assert_eq!(s.answer(3), Some(action(3, 4)));
+    assert_eq!(s.answer(3), None);
+    assert_eq!(s.action(&action(3, 3)), Ok(false));
+    // The order goes on from the last id that was issued.
+    assert!(s.action(&action(3, 1)).is_err());
+    s.event(&event(4, over(PLACE, 1))).unwrap();
+    assert_eq!(s.action(&action(5, 1)), Ok(true));
+    assert!(s.action(&action(6, 5)).is_err());
 }

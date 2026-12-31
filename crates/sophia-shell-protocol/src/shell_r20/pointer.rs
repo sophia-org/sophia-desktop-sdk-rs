@@ -599,6 +599,8 @@ pub struct PointerState {
     acknowledged: [u64; 3],
     hover: Option<Place>,
     press: Option<(Place, DragValues)>,
+    /// Actions of kind 1, 2 and 4 that are neither answered nor cancelled.
+    held: Vec<ContentAction>,
 }
 
 impl PointerState {
@@ -612,6 +614,7 @@ impl PointerState {
             acknowledged: [0; 3],
             hover: None,
             press: None,
+            held: Vec::new(),
         }
     }
 
@@ -690,23 +693,57 @@ impl PointerState {
         Ok(())
     }
 
-    pub fn action(&mut self, action: &ContentAction) -> Checked<()> {
-        // A cancel repeats the event_id of the action that it cancels.
-        let ordered = if action.kind == 3 {
-            action.event_id > 0 && action.event_id <= self.last_event
-        } else {
-            action.event_id > self.last_event
-        };
+    /// An `Action` is held until it is answered or cancelled. Kind 3, a cancel,
+    /// names a held one in every field but the reason, and gets no ack. False
+    /// is a cancel that crossed with the answer: there is nothing to do.
+    pub fn action(&mut self, action: &ContentAction) -> Checked<bool> {
+        require(action.grant == self.grant, ShellFilePayloadError::Identity)?;
+        if action.kind == 3 {
+            // It repeats the event_id of its action and leaves last_event alone.
+            require(
+                action.event_id > 0 && action.event_id <= self.last_event,
+                ShellFilePayloadError::Identity,
+            )?;
+            let Some(i) = self.held(action.event_id) else {
+                return Ok(false);
+            };
+            let same = ContentAction {
+                kind: action.kind,
+                reason: action.reason,
+                ..self.held[i].clone()
+            };
+            require(same == *action, ShellFilePayloadError::Identity)?;
+            self.held.swap_remove(i);
+            return Ok(true);
+        }
         require(
-            action.grant == self.grant && ordered,
+            action.event_id > self.last_event,
             ShellFilePayloadError::Identity,
         )?;
+        // Session keeps a place for each action until it is answered or
+        // cancelled.
         require(
-            action.kind != ACTION_SECONDARY || self.limits.press_granted,
+            matches!(action.kind, 1 | 2)
+                || action.kind == ACTION_SECONDARY && self.limits.press_granted,
             ShellFilePayloadError::Value,
         )?;
-        self.last_event = self.last_event.max(action.event_id);
-        Ok(())
+        require(
+            self.held.len() < self.limits.base.max_pending_actions as usize,
+            ShellFilePayloadError::Value,
+        )?;
+        self.held.push(action.clone());
+        self.last_event = action.event_id;
+        Ok(true)
+    }
+
+    /// Call this before sending an `ActionAck`: the action to acknowledge, or
+    /// none when it is not held and no ack may be sent.
+    pub fn answer(&mut self, event_id: u64) -> Option<ContentAction> {
+        self.held(event_id).map(|i| self.held.swap_remove(i))
+    }
+
+    fn held(&self, event_id: u64) -> Option<usize> {
+        self.held.iter().position(|held| held.event_id == event_id)
     }
 
     /// An ack for every record of one kind so far, or none if none is owed. It
