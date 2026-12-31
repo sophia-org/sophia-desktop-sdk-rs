@@ -13,11 +13,7 @@ pub(super) fn validate_negotiated(
     #[cfg(feature = "experimental-panel-sheet")]
     crate::panel_sheet::accept(options, value)?;
     let caps = value.welcome.capabilities;
-    #[cfg(all(
-        target_os = "linux",
-        target_arch = "x86_64",
-        feature = "experimental-panel-pull"
-    ))]
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
     if value.welcome.selected_revision == 19
         || (caps | options.required_capabilities) & (3 << 28) != 0
     {
@@ -127,11 +123,7 @@ impl FileWire {
         value: &ShellFrameRecord,
     ) -> Result<Vec<Vec<u8>>, ShellClientError> {
         self.require_frame()?;
-        #[cfg(all(
-            target_os = "linux",
-            target_arch = "x86_64",
-            feature = "experimental-panel-pull"
-        ))]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
         if super::pull::selected(self.capabilities)
             && !self.pull.as_ref().is_some_and(|p| p.allows(value))
         {
@@ -155,11 +147,7 @@ impl FileWire {
         }
         self.cancel_encoded();
         let header = self.next_header(value.kind());
-        #[cfg(all(
-            target_os = "linux",
-            target_arch = "x86_64",
-            feature = "experimental-panel-pull"
-        ))]
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
         if self.capabilities == super::pull::PAIR | 2 {
             let bytes = encode_panel_frame_record(header, value, self.revision)?;
             if bytes.len() > self.frame_max_bytes {

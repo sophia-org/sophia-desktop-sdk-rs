@@ -27,6 +27,8 @@ pub use files::image_adapter::{
     IMAGE_CAPABILITY_DMA_BUF, IMAGE_CAPABILITY_OWNED_RING, IMAGE_CAPABILITY_SEALED, ImageAdapter,
     ImageAdapterError, ImageBeginAdmission, ImageBeginError, ShellImageConfig,
 };
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
+pub use sophia_image_producer::ExclusivePanel;
 pub use sophia_image_producer::{
     ChannelState as ImageChannelState, CloseCause as ImageCloseCause, ImagePath, OfferInfo,
     OfferState, OwnedRingSlotFill, ProducerMetadata, ProducerRoleBounds,

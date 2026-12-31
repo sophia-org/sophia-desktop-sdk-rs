@@ -94,8 +94,19 @@ picture at a time. A scene lists the bar first and changes at most one
 picture. Even a cancelled loan needs a matching source return and write
 receipt before reuse. Ordinary single-surface clients keep their limits.
 
-With `experimental-panel-pull`, call `bind_panel_popout` after the
-allocation grant. Wait for `panel_popout_ready` before painting. On
-dismissal use `release_panel_popout` and retire the old picture in the
-bar-only scene. The separate panel frame codec accepts the pair only
-on this negotiated path.
+On Linux x86-64, `sophia-shell-client` enables `panel-pull` by default.
+Use `ShellClientOptions::panel_pull` with `ShellConnection::from_attached`
+on the authenticated shell connection. After the bar grant, transfer the
+single 4 MiB `ExclusivePanel` to `bind_panel_source`. Keep its inherited
+descriptor stable and respect the sole-writer requirements of
+`ExclusivePanel::inherit`.
+
+Call `bind_panel_popout` after the child grant and drive the connection
+until `panel_popout_ready` before painting. On dismissal use
+`release_panel_popout` and retire the old picture in the bar-only scene.
+Wait for ResourceReleased before reusing its resource ID. The separate
+panel frame codec accepts the pair only on this negotiated path.
+
+With default features disabled, enable `panel-pull` explicitly to use
+this adapter. The older `experimental-panel-pull` feature also enables the
+ST1 fixture. Neither feature grants the client a role or a source.
