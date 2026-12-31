@@ -120,6 +120,8 @@ impl FileWire {
         value: &ShellFrameRecord,
     ) -> Result<Vec<Vec<u8>>, ShellClientError> {
         self.require_frame()?;
+        // A record that found the queue full must not affect the checks below.
+        self.cancel_encoded();
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
         if super::pull::selected(self.capabilities)
             && !self.pull.as_ref().is_some_and(|p| p.allows(value))
@@ -142,7 +144,6 @@ impl FileWire {
                 "submission identity exhausted",
             ));
         }
-        self.cancel_encoded();
         let header = self.next_header(value.kind());
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
         if self.capabilities == super::pull::PAIR | 2 {

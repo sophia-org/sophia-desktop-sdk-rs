@@ -433,7 +433,10 @@ impl ShellConnection {
         }
         let units = self.wire.encode(outbound)?;
         self.wire.reserve_encoded()?;
-        let prepared = self.output.prepare(units, control, &mut self.ledger)?;
+        let prepared = self
+            .output
+            .prepare(units, control, &mut self.ledger)
+            .inspect_err(|_| self.wire.cancel_encoded())?;
         Ok(ContentReservation {
             connection: self,
             prepared: Some(prepared),
@@ -443,7 +446,10 @@ impl ShellConnection {
     /// Encodes one outbound unit and admits all of its wire units, or none.
     fn admit(&mut self, outbound: Outbound, control: bool) -> Result<Admission, ShellClientError> {
         let units = self.wire.encode(outbound)?;
-        let admission = self.output.enqueue(units, control, &mut self.ledger)?;
+        let admission = self
+            .output
+            .enqueue(units, control, &mut self.ledger)
+            .inspect_err(|_| self.wire.cancel_encoded())?;
         self.wire.commit_encoded();
         Ok(admission)
     }
@@ -624,14 +630,16 @@ impl ShellConnection {
         let units = self
             .wire
             .encode(Outbound::ContentGroup(transaction, records.to_vec()))?;
-        let metadata = candidate::metadata(transaction, records)?;
+        let metadata = candidate::metadata(transaction, records)
+            .inspect_err(|_| self.wire.cancel_encoded())?;
         let admission = self
             .output
             .enqueue_after(units, false, &mut self.ledger, || {
                 lifecycle
                     .register(metadata)
                     .map_err(ShellClientError::Lifecycle)
-            })?;
+            })
+            .inspect_err(|_| self.wire.cancel_encoded())?;
         self.wire.commit_encoded();
         Ok(admission)
     }

@@ -843,6 +843,7 @@ impl FileWire {
         self.pending
             .try_reserve(self.staged.len())
             .map_err(|_| ShellClientError::QueueSaturated)
+            .inspect_err(|_| self.cancel_encoded())
     }
 
     pub(crate) fn commit_encoded(&mut self) {

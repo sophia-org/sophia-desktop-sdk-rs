@@ -461,3 +461,80 @@ fn a_scene_retires_only_the_picture_it_replaces() {
     assert!(!p.allows(BAR, 5, &scene(true)));
     p.observe(BAR, 5, &released(11, A, 0)).unwrap();
 }
+
+#[allow(dead_code)]
+#[path = "file_wire_peer.rs"]
+mod file_wire_peer;
+
+/// A paired connection that shows A and B, with NEXT accepted for the bar.
+fn connected() -> crate::ShellConnection {
+    use super::super::{PAIR, Panel, Phase};
+    use file_wire_peer::{Peer, Profile, WAIT};
+    use sophia_9p_client::pipeline::{Pipeline, PipelineLimits};
+    use sophia_image_producer::PanelLoans;
+
+    let path = std::env::temp_dir().join(format!("shell-pair-queue-{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let profile = Profile {
+        role: "bar",
+        revision: 19,
+        capabilities: PAIR | 2,
+        limits_published: true,
+    };
+    let limits = ContentLimits::prototype(BAR.grant);
+    let peer = std::thread::spawn(move || Peer::handshake_with_limits(listener, profile, limits));
+    let mut pipeline = Pipeline::connect(&path, PipelineLimits::default(), WAIT).unwrap();
+    let (tag, root) = pipeline.attach(b"supplied", b"bar").unwrap();
+    pipeline.wait(tag, Instant::now() + WAIT).unwrap();
+    let options = crate::ShellClientOptions::panel_pull(WAIT);
+    let mut connection = crate::ShellConnection::from_attached(pipeline, root, options).unwrap();
+    drop(peer.join().unwrap());
+    std::fs::remove_file(path).unwrap();
+
+    // Nothing is painted here, so there is no picture memory to lend.
+    connection.wire.pull = Some(Panel {
+        pair: Some(both_shown()),
+        fid: root,
+        loans: PanelLoans::default(),
+        binding: BAR,
+        topology: 5,
+        number: 3,
+        write: None,
+        phase: Phase::Free,
+    });
+    connection
+}
+
+/// C checks for room first, so a retirement that finds none leaves no trace.
+#[test]
+fn a_retirement_refused_by_a_full_queue_leaves_the_picture_usable() {
+    let mut connection = connected();
+    let all = connection.reserve_capacity(32, 4096).unwrap();
+    let record = ShellContentRecord::ResourceRetire(retire(NEXT));
+    assert_eq!(
+        connection.enqueue_content_tracked(TransactionId::from_raw(20), &record),
+        Err(Error::QueueSaturated)
+    );
+    let staged = |c: &crate::ShellConnection| {
+        c.wire
+            .pull
+            .as_ref()
+            .unwrap()
+            .pair
+            .as_ref()
+            .unwrap()
+            .staged_retires
+            .len()
+    };
+    assert_eq!(staged(&connection), 0);
+    connection.cancel_reservation(&all).unwrap();
+    connection
+        .enqueue_frame(&ShellFrameRecord::Commit(next_bar()))
+        .unwrap();
+    // The scene now holds NEXT, so a later retirement is still refused.
+    assert_eq!(
+        connection.enqueue_content_tracked(TransactionId::from_raw(20), &record),
+        Err(INVALID)
+    );
+}
