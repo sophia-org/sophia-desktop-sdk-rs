@@ -10,11 +10,12 @@ in `spec/` match Sophia's copies byte for byte. Their digests are in
 
 ## Shell revision 20 pointer clarifications, 2026-12-31
 
-Signed Sophia commit `665dd714f1da8298a11d0db61bc4ece447459d81` supplies the
+Signed Sophia commit `2504f9233bea844d0eaa52b5fc581a563a6f614a` supplies the
 current copies of the seven draft files named below, byte for byte. It states
 when hover is cleared and named again under a still pointer, what a press
-captures, which reasons each outcome takes and how an action is cancelled. No
-layout and no earlier fixture row changes. Sophia has not landed this commit
+captures, which reasons each outcome takes and how an action is cancelled. One
+target may take both the wheel and a drag, so the row that refused this is gone.
+No layout changes. Sophia has not landed this commit
 yet, so do not publish this import before it does.
 
 ## Shell revision 20 draft, 2026-12-31

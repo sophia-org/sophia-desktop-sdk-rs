@@ -43,7 +43,7 @@ fn check_flags(limits: &Limits, flags: u32) -> Checked<()> {
     let allowed = flags & !(HOVER | PRESS | STEPS | DRAG) == 0
         && (flags & HOVER == 0 || limits.hover_granted)
         && (flags & (PRESS | STEPS) == 0 || limits.press_granted)
-        && (flags & DRAG == 0 || limits.drag_granted && flags & PRESS != 0 && flags & STEPS == 0);
+        && (flags & DRAG == 0 || limits.drag_granted && flags & PRESS != 0);
     require(allowed, ShellFilePayloadError::Value)
 }
 
@@ -588,12 +588,13 @@ pub fn decode_action(limits: &Limits, bytes: &[u8]) -> Checked<(TransactionId, C
     Ok((decoded.transaction, action))
 }
 
-/// The values of a held press so far.
+/// The values of a held press so far. A press that drags has no steps.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DragValues {
     None,
     Some,
     Final,
+    Steps,
 }
 
 /// What the client was told, for one connection.
@@ -692,7 +693,7 @@ impl PointerState {
                 sequence,
             } => {
                 let place = match self.press {
-                    Some((place, values)) if values != DragValues::Final => place,
+                    Some((place, DragValues::None | DragValues::Some)) => place,
                     _ => return Err(wrong),
                 };
                 require(
@@ -715,10 +716,16 @@ impl PointerState {
                 require(
                     self.limits.press_granted
                         && self.current(&place)
-                        && self.press().is_none_or(|press| same_target(&press, &place)),
+                        && self.press.is_none_or(|(press, values)| {
+                            same_target(&press, &place)
+                                && matches!(values, DragValues::None | DragValues::Steps)
+                        }),
                     wrong,
                 )?;
                 self.receive(AckKind::Steps, sequence)?;
+                if let Some((_, values)) = &mut self.press {
+                    *values = DragValues::Steps;
+                }
             }
         }
         self.last_event = event.event_id;

@@ -384,7 +384,7 @@ fn every_flag_set_of_the_pointer_table() {
             }
         }
     }
-    assert_eq!((sets, refused), (94, 9));
+    assert_eq!((sets, refused), (102, 11));
 }
 
 #[test]
@@ -653,6 +653,75 @@ fn a_client_refuses_what_session_may_not_send() {
     refuse(&s, event(1, over(PLACE, 1)));
     s.event(&event(1, press(PLACE, 1))).unwrap();
     refuse(&s, event(2, drag(1, 0, true, 1)));
+}
+
+/// g-without-bit. The Limits object of a connection that did not select
+/// `TARGET_POINTER` grants nothing, so its rows keep the reserved zero.
+#[test]
+fn a_row_has_no_flags_without_the_bit() {
+    let header = ShellFileHeader {
+        kind: ShellFileKind::Limits,
+        connection_epoch: limits(false, false, false).base.grant.connection_epoch,
+        submission_id: 0,
+        sequence: 0,
+    };
+    let object = limits(false, false, false).encode(header, 0).unwrap();
+    let limits = Limits::decode(&object, 0).unwrap();
+    let flags = PRESS | DRAG_X | STEPS_VERTICAL;
+    assert!(encode_target(&limits, &target(), flags).is_err());
+    let mut row: [u8; TARGET_BYTES] = encode_target(&limits, &target(), 0)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(decode_target(&limits, &row), Ok((target(), 0)));
+    row[44..].copy_from_slice(&flags.to_le_bytes());
+    assert!(decode_target(&limits, &row).is_err());
+}
+
+/// One row may take the wheel and a drag. Both need PRESS and its permission,
+/// and the drag needs its own.
+#[test]
+fn wheel_and_drag_flags_need_both_permissions() {
+    for step in [
+        STEPS_VERTICAL,
+        STEPS_HORIZONTAL,
+        STEPS_VERTICAL | STEPS_HORIZONTAL,
+    ] {
+        for slide in [DRAG_X, DRAG_Y, DRAG_X | DRAG_Y] {
+            for (press, drag) in [(false, false), (true, false), (false, true), (true, true)] {
+                let limits = limits(false, press, drag);
+                let row = |flags| encode_target(&limits, &target(), flags).is_ok();
+                assert_eq!(row(step | slide | PRESS), press && drag);
+                assert!(!row(step | slide));
+            }
+        }
+    }
+}
+
+/// A press that drags has no steps. A step sent before it is still owed.
+#[test]
+fn a_drag_leaves_an_earlier_step_owed_and_takes_no_new_one() {
+    let mut s = PointerState::new(&limits(false, true, true));
+    let tell = |s: &mut PointerState, id, value| s.event(&event(id, value));
+    tell(&mut s, 1, steps(1)).unwrap();
+    tell(&mut s, 2, press(PLACE, 1)).unwrap();
+    tell(&mut s, 3, drag(1, 8, false, 1)).unwrap();
+    assert!(tell(&mut s, 4, steps(2)).is_err());
+    assert_eq!(acks(&mut s), [(2, 1), (3, 1)]); // the ack crosses the drag
+    tell(&mut s, 4, drag(1, 9, true, 2)).unwrap();
+    assert!(tell(&mut s, 5, steps(2)).is_err());
+    tell(&mut s, 5, end(1, 1, 0)).unwrap();
+    tell(&mut s, 6, steps(2)).unwrap();
+    assert_eq!(acks(&mut s), [(2, 2), (3, 2)]);
+    // A press with steps is not a drag, and the next one may be.
+    tell(&mut s, 7, press(PLACE, 2)).unwrap();
+    tell(&mut s, 8, steps(3)).unwrap();
+    tell(&mut s, 9, steps(4)).unwrap();
+    assert!(tell(&mut s, 10, drag(2, 8, false, 3)).is_err());
+    tell(&mut s, 10, end(2, 1, 0)).unwrap();
+    tell(&mut s, 11, press(PLACE, 3)).unwrap();
+    tell(&mut s, 12, drag(3, 8, true, 3)).unwrap();
+    tell(&mut s, 13, end(3, 1, 0)).unwrap();
 }
 
 /// A cancel has the event_id and identity of its action. It takes no new id,
