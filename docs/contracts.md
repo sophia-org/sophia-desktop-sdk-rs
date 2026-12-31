@@ -110,3 +110,11 @@ panel frame codec accepts the pair only on this negotiated path.
 With default features disabled, enable `panel-pull` explicitly to use
 this adapter. The older `experimental-panel-pull` feature also enables the
 ST1 fixture. Neither feature grants the client a role or a source.
+
+## Shell revision 20, not supported
+
+The [revision 20 draft](../spec/sophia-shell-r20.md), its
+[layout](../spec/sophia-shell-r20.kdl) and its golden tables
+`spec/golden/sophia-shell-r20-*.tsv` are pinned copies only. This SDK has no
+codec or client for them and never offers revision 20. No Sophia host
+accepts it either.
