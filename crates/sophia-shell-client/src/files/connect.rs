@@ -454,6 +454,8 @@ impl FileWire {
                 && (welcome.selected_revision, welcome.capabilities) == (20, 0x7004_0783)
             {
                 SHELL_FRAME_REVISION
+            } else if (welcome.selected_revision, welcome.capabilities) == (19, 0x1000_09a0) {
+                8
             } else {
                 welcome.selected_revision
             },

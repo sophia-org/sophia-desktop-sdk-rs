@@ -499,6 +499,7 @@ fn connected() -> crate::ShellConnection {
 
     // Nothing is painted here, so there is no picture memory to lend.
     connection.wire.pull = Some(Panel {
+        launcher: None,
         pair: Some(both_shown()),
         fid: root,
         loans: PanelLoans::default(),

@@ -34,6 +34,8 @@ pub use files::image_adapter::{
     ImageAdapterError, ImageBeginAdmission, ImageBeginError, ShellImageConfig,
 };
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
+pub use native_lifecycle::{PullBindError, PullRebind};
+#[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
 pub use sophia_image_producer::ExclusivePanel;
 pub use sophia_image_producer::{
     ChannelState as ImageChannelState, CloseCause as ImageCloseCause, ImagePath, OfferInfo,

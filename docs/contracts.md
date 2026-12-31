@@ -86,6 +86,36 @@ Presented notices, accepts the predecessor return only after the second
 Presented and waits for both that return and stream closure before reporting
 `settled` and `returned`. The last displayed resource stays until disconnect.
 
+## Launcher over shared pixels
+
+The native launcher can draw in one inherited 4 MiB source instead of
+uploading its pictures. The [revision 19 profile](../spec/sophia-shell-pull-v1.md)
+requires and accepts exactly `0x100009a0`, only on an authenticated
+connection on Linux x86-64. Opening, input, frame demand, presentation and
+retirement are those of the other launcher revisions.
+
+Use `ShellClientOptions::launcher_pull` with `ShellConnection::from_attached`,
+then give the `ExclusivePanel` to `NativeLauncherSession::pull_bind` after the
+first allocation. A local refusal gives the source back. Call `pull_rebind`
+after each later allocation. It never waits: `PullRebind::LoanOpen` means the
+last loan is still open, and `PullRebind::PlaceChanged` means the source cannot
+be used there.
+
+Both SDKs keep the same rules:
+
+- A picture is settled and registered during dispatch, once its status, its
+  return and the write reply have all arrived. A cancelled one must be drawn
+  again. A picture may be shown only on the allocation it was drawn for.
+- The caller names each picture. A new id is higher than every earlier one and
+  starts at generation 1. Each reuse adds exactly 1, also after a cancel. A
+  connection has at most 16 ids, or fewer if Session grants fewer.
+- A new opening may change the size but nothing else. After a change of
+  output, scale or topology the launcher must exit and be started again.
+- A local refusal sends nothing. A wrong loan record, status or discovery
+  ends the session.
+
+`tests/support/panel_launcher.rs` covers the rules with a scripted peer. A live Session has not been tried yet.
+
 ## Private bar and popout profile
 
 The [revision 19 profile](../spec/sophia-shell-pull-v1.md) requires

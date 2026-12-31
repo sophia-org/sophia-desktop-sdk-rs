@@ -22,7 +22,9 @@ pub(super) fn validate_negotiated(
         return if options.minimum_revision == revision
             && options.maximum_revision == revision
             && super::pull::revision(options.required_capabilities) == Some(revision)
-            && caps == options.required_capabilities | 2
+            && (caps == options.required_capabilities | 2
+                && options.required_capabilities != super::pull::LAUNCHER
+                || caps == super::pull::LAUNCHER && caps == options.required_capabilities)
             && value.limits_published
         {
             Ok(())

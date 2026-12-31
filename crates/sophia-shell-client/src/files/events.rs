@@ -722,6 +722,13 @@ impl FileWire {
             return self.apply_event(sequence, event, inbox, true);
         }
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
+        if self.launcher_selected()
+            && self.pull.is_none()
+            && matches!(event, Event::ResourceStatus(..))
+        {
+            return Err(ShellClientError::Protocol("status without a source"));
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
         if let Some(p) = &mut self.pull {
             match &event {
                 Event::ResourceStatus(..) => p.status(sequence, &record)?,

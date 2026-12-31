@@ -48,7 +48,7 @@ fn discovery(bar: Binding, child: Binding, topology: u64) -> Vec<u8> {
     bytes
 }
 
-fn fits(l: &ContentLimits, a: &ContentAllocationResult) -> bool {
+pub(super) fn fits(l: &ContentLimits, a: &ContentAllocationResult) -> bool {
     let (w, h) = (a.pixel.width, a.pixel.height);
     l.grant == a.grant
         && (1..=l.max_width_px).contains(&w)

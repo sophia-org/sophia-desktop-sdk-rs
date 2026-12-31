@@ -34,6 +34,9 @@ pub(super) fn validate_negotiated(
             )
         } else if image {
             (9, NATIVE_CAPS | crate::IMAGE_CAPABILITY_SEALED)
+        } else if options.required_capabilities & (1 << 28) != 0 {
+            // Admitted only as the exact shared pixel profile, see pull.rs.
+            (19, NATIVE_CAPS | 1 << 28)
         } else {
             (7, NATIVE_CAPS)
         };

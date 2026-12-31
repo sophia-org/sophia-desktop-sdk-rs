@@ -74,7 +74,12 @@ impl ShellClientOptions {
     fn validate_role(&self, role: &str) -> Result<(), ShellClientError> {
         #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
         if self.required_capabilities & (3 << 28) != 0
-            && (role != "bar"
+            && (role
+                != if self.required_capabilities == pull::LAUNCHER {
+                    "launcher"
+                } else {
+                    "bar"
+                }
                 || self.minimum_revision != self.maximum_revision
                 || pull::revision(self.required_capabilities) != Some(self.minimum_revision))
         {

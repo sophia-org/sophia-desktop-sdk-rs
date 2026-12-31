@@ -200,6 +200,7 @@ fn picture(c: &mut ShellConnection) {
     pair.offered(PICTURE, BAR.allocation, false);
     pair.status(true).unwrap();
     c.wire.pull = Some(Panel {
+        launcher: None,
         pair: Some(pair),
         fid: Fid(90),
         loans: PanelLoans::default(),
