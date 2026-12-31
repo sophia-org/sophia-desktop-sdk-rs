@@ -1,4 +1,4 @@
-# Private draft. offer: name, minimum, maximum, required, extensions this host implements, outcome
+# Draft. offer: name, minimum, maximum, required, extensions this host implements, outcome
 offer	accept-base	20	20	0x0000000030040781	0x00000000c0000000	welcome:20:0x0000000030040783
 offer	accept-pointer	20	20	0x0000000070040781	0x00000000c0000000	welcome:20:0x0000000070040783
 offer	accept-overlay	20	20	0x00000000b0040781	0x00000000c0000000	welcome:20:0x00000000b0040783

@@ -1,4 +1,4 @@
-# Private draft. target_count in the FrameCommit scene. The count is spread over the bar and popout only.
+# Draft. target_count in the FrameCommit scene. The count is spread over the bar and popout only.
 # case	revision	extensions	max_candidate_targets	surfaces	placements	target_count	scene_bytes	result
 accept-64	20	0x00000000	64	1	1	64	3240	accept
 accept-65	20	0x00000000	128	1	1	65	3288	accept

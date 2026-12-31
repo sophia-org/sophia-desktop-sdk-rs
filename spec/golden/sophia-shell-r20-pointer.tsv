@@ -1,4 +1,4 @@
-# Private draft. Ordered cases for TARGET_POINTER. kind (case, control or refuse), name, permissions (hover press drag), target flags, input, records Session sends in order
+# Draft. Ordered cases for TARGET_POINTER. kind (case, control or refuse), name, permissions (hover press drag), target flags, input, records Session sends in order
 case	hover-enter-leave	1 0 0	HOVER	pointer enters A, then leaves	PointerHover(over A); PointerHover(none, reason 1)
 case	hover-sweep-unacknowledged	1 0 0	HOVER on A B C	pointer crosses A, B, C before the first ack	PointerHover(over A); after PointerAck: PointerHover(over C)
 case	hover-repaint-same-target	1 0 0	HOVER	commit keeps id, generation and bounds under the pointer	none

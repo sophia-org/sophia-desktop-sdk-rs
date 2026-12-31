@@ -1,6 +1,6 @@
 # Shell revision 20
 
-**Private draft. No host offers this revision and no SDK implements it.**
+**Draft. No host offers this revision and no SDK implements it.**
 The [allocation ledger](../protocol/sophia-shell-allocations.md) owns its
 numbers.
 

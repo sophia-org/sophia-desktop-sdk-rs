@@ -1,4 +1,4 @@
-# Private draft. Each case has a valid revision 19 prefix apart from the two ceilings shown.
+# Draft. Each case has a valid revision 19 prefix apart from the two ceilings shown.
 # case	extensions	size	max_popout_extent_px	max_candidate_targets	hover	press	drag	reserved	drag_axis_steps	drag_max_rate_millihz	max_overlays	max_overlay_extent_px	max_overlay_bytes	overlay_lifetime_ms	client
 accept-base	0x00000000	296	2048	128	0	0	0	0	0	0	0	0	0	0	accept
 accept-old-ceilings	0x00000000	296	1024	64	0	0	0	0	0	0	0	0	0	0	accept
