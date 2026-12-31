@@ -793,19 +793,18 @@ impl FileWire {
                 self.staged.push(QueuedKind::Record);
                 Ok(vec![bytes])
             }
-            ShellContentRecord::ResourceRetire(ref retire) => {
-                let retire = retire.clone();
+            ShellContentRecord::ResourceRetire(_) => {
                 let header = self.next_header(ShellFileKind::ResourceRetire);
-                let bytes = encode_shell_file_resource_retire(
-                    header,
-                    &ShellFileTransactionRecord {
-                        transaction,
-                        record,
-                    },
-                )?;
+                let value = ShellFileTransactionRecord {
+                    transaction,
+                    record,
+                };
+                let bytes = encode_shell_file_resource_retire(header, &value)?;
                 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
-                if let Some(pair) = self.pull.as_mut().and_then(|p| p.pair.as_mut()) {
-                    pair.stage_retire(transaction, &retire)?;
+                if let ShellContentRecord::ResourceRetire(retire) = &value.record
+                    && let Some(pair) = self.pull.as_mut().and_then(|p| p.pair.as_mut())
+                {
+                    pair.stage_retire(transaction, retire)?;
                 }
                 self.staged.push(QueuedKind::Record);
                 Ok(vec![bytes])
