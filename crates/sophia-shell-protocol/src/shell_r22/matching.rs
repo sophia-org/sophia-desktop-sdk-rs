@@ -1,7 +1,7 @@
 //! What each row of `SP2D` is to a client, from the objects it has read and the
 //! grants it holds. The files are read at different times, so a row that is
 //! only older or newer is no contradiction. This names the two apart and
-//! decides nothing: a row is never a grant.
+//! decides nothing: a row is never a grant, and `record` says what may be used.
 use super::discovery::{Discovery, Target, TargetRole};
 use super::{BindingState, OutputBinding, OutputBindings};
 use crate::{ContentAllocationId, ContentGrant, ContentOutputFacts, ContentOutputId};

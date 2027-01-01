@@ -181,7 +181,16 @@ off by default and turns on the revision 20 codecs:
   issued still decodes, because Session judges it. Role 4 and a nonzero
   `opening_event_id` are refused, since neither extension can be offered.
 
-The C SDK runs the same two tables: 86 selection and Limits rows, 12 of them
+The feature also has state without a connection for pull discovery, frame records
+and pixel loans. `record::Record` judges a whole `SP2D` record. It refuses all
+rows if the record is malformed or foreign, if one row contradicts what the
+client has read, or if a source is above `max_bar_sources`. A row that is only
+newer, not granted yet, older or retiring refuses nothing and cannot be used. A
+loan starts only from an accepted record. Judge it again after each change of
+what the client knows. The draft does not say what follows a refusal. Both SDKs
+run the same 106 records.
+
+The C SDK runs the same two selection and bindings tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.
 
 The `experimental-output-bindings` feature of `sophia-shell-client`, also off by
@@ -201,8 +210,8 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
 
 The connection is read-only: every submission fails with `UnsupportedOnWire`.
 The client cannot offer `TARGET_POINTER` here. It cannot send an
-allocation request yet. Streams and discovery at revision 22 have no code. No Sophia host offers the revision, so the only
-tests use a scripted host. Both SDKs replay the same 27
+allocation request yet, and no connection uses the discovery, frame and loan
+code. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
 object records and 114 allocation records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records

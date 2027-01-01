@@ -1,5 +1,5 @@
 //! Draft shell revision 22 (`spec/sophia-shell-r22.md`): selection, Limits,
-//! the allocation and frame records, pull discovery and its matching, the loans
+//! the allocation and frame records, pull discovery and how it is judged, the loans
 //! of pixel sources, and the `OutputBindings` object, kind 9. The general envelope codec does not know
 //! this object, so its envelope is read and written here.
 use crate::byte_cursor::Cursor;
@@ -14,6 +14,7 @@ pub mod discovery;
 pub mod frame;
 pub mod loans;
 pub mod matching;
+pub mod record;
 pub mod selection;
 
 pub const OUTPUT_BINDINGS: u16 = 9;

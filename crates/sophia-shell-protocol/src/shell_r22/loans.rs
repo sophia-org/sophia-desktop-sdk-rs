@@ -5,8 +5,8 @@
 //!
 //! Bars only. A popout shares the source of its bar, but its destinations move
 //! between bindings, so the rules for resource ids here do not fit one.
-use super::discovery::{Discovery, TargetRole};
-use super::matching::{Matching, Row};
+use super::discovery::TargetRole;
+use super::record::Record;
 use super::selection::{self, Limits};
 use super::{Checked, SOURCES, require};
 use crate::byte_cursor::Cursor;
@@ -420,24 +420,25 @@ impl Loans {
     }
 
     /// Lends the whole image of the bar in row `at`, from the source of that
-    /// row. `matching` is that of `discovery`. The caller has painted the
-    /// source after its last loan ended, and writes the offer next.
+    /// row. `record` was judged after the last change of what the client knows.
+    /// The caller has painted the source after its last loan ended, and writes
+    /// the offer next.
     ///
     /// `None` changes nothing. The row may become fit for an offer later: the
     /// files are read apart from the journal, so a source can be seen bound
     /// again before the end of its last loan is read.
     pub fn start(
         &mut self,
-        discovery: &Discovery,
-        matching: &Matching,
+        record: &Record,
         at: usize,
         resource: ContentResourceId,
     ) -> Option<Offer> {
-        let target = discovery.targets.get(at)?;
+        let target = record.usable(at)?;
+        let connection = record.connection();
         let source = (target.source as usize).checked_sub(1)?;
         let slot = self.sources.get(source)?;
-        let fit = (discovery.grant, discovery.channel) == (self.grant, self.channel)
-            && matching.rows.get(at) == Some(&Row::Held)
+        let fit = (connection.grant, connection.channel) == (self.grant, self.channel)
+            && usize::from(connection.max_bar_sources) == self.sources.len()
             && target.role == TargetRole::Bar
             && slot.loan.is_none()
             && slot.stale != Some(target.allocation)

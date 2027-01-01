@@ -3,10 +3,12 @@
 //! from the layouts, and the answers to the events were written by hand.
 #![cfg(feature = "experimental-shell-r22")]
 use sophia_shell_protocol::shell_files::*;
-use sophia_shell_protocol::shell_r22::discovery::{Discovery, Target, TargetRole};
+use sophia_shell_protocol::shell_r22::discovery::TargetRole;
 use sophia_shell_protocol::shell_r22::loans::*;
-use sophia_shell_protocol::shell_r22::matching::{Matching, Pair, Row};
+use sophia_shell_protocol::shell_r22::matching::{Held, Known};
+use sophia_shell_protocol::shell_r22::record::{Connection, Record};
 use sophia_shell_protocol::shell_r22::selection::Limits;
+use sophia_shell_protocol::shell_r22::{BindingState, OutputBinding, OutputBindings};
 use sophia_shell_protocol::*;
 
 const GRANT: ContentGrant = ContentGrant {
@@ -117,58 +119,122 @@ fn resource(text: &str) -> ContentResourceId {
     ContentResourceId { id, generation }
 }
 
-fn start(loans: &mut Loans, args: &[&str]) -> String {
-    let [source, role, row, binding, allocation, output, size, id] = args[..] else {
+/// A record of the one row, or of a bar and its child, read with such facts that
+/// the last row is `row`.
+fn record(args: &[&str], channel: u64, max_bar_sources: u16) -> Option<Record> {
+    let [source, role, row, binding, allocation, output, size] = args[..] else {
         panic!("{args:?}")
     };
     let [width, height] = two(size);
     let [allocation, output] = [two(allocation), two(output)];
-    let discovery = Discovery {
+    let [source, generation]: [u64; 2] = [source, binding].map(|n| n.parse().unwrap());
+    let role = match role {
+        "bar" => TargetRole::Bar,
+        "popout" => TargetRole::Popout,
+        "overlay" => TargetRole::Overlay,
+        _ => panic!("{role}"),
+    };
+    let held = |id, role| Held {
+        allocation: ContentAllocationId {
+            id,
+            generation: allocation[1],
+        },
+        output: ContentOutputId {
+            id: output[0],
+            generation: output[1],
+        },
+        width: width as u32 + u32::from(row == "mismatch"),
+        height: height as u32,
+        binding_generation: generation,
+        role,
+    };
+    let mut targets = vec![(allocation[0], role)];
+    if role != TargetRole::Bar {
+        targets.insert(0, (allocation[0] + 1000, TargetRole::Bar));
+    }
+    let mut bytes = b"SP2D".to_vec();
+    bytes.extend((40 + 64 * targets.len() as u32).to_le_bytes());
+    let mut words = vec![
+        GRANT.connection_epoch,
+        GRANT.content_grant_epoch,
+        channel,
+        targets.len() as u64,
+    ];
+    for (id, role) in &targets {
+        let code = match role {
+            TargetRole::Bar => 1,
+            TargetRole::Popout => 2,
+            TargetRole::Overlay => 4,
+        };
+        words.extend([*id, allocation[1], output[0], output[1], width, height]);
+        words.extend([generation, source | code << 32]);
+    }
+    bytes.extend(words.iter().flat_map(|word| word.to_le_bytes()));
+    let source = source as u32;
+    let state = match row {
+        "newer" | "stale" => None,
+        "retiring" => Some(BindingState::Retiring { generation, source }),
+        "held" | "ungranted" | "mismatch" => Some(BindingState::Bound { generation, source }),
+        _ => panic!("{row}"),
+    };
+    let known = Known {
+        outputs: &ContentOutputFacts {
+            grant: GRANT,
+            facts_generation: 1,
+            outputs: vec![],
+        },
+        bindings: &OutputBindings {
+            transaction: TransactionId::from_raw(1),
+            grant: GRANT,
+            facts_generation: 1,
+            bindings_revision: 1,
+            rows: state
+                .map(|state| OutputBinding {
+                    output: held(0, role).output,
+                    state,
+                })
+                .into_iter()
+                .collect(),
+        },
+        held: &targets
+            .iter()
+            .filter(|_| row != "ungranted")
+            .map(|(id, role)| held(*id, *role))
+            .collect::<Vec<_>>(),
+        highest_binding: generation - u64::from(row == "newer"),
+        highest_allocation: 0,
+    };
+    let connection = Connection {
         grant: GRANT,
-        channel: CHANNEL,
-        targets: vec![Target {
-            allocation: ContentAllocationId {
-                id: allocation[0],
-                generation: allocation[1],
-            },
-            output: ContentOutputId {
-                id: output[0],
-                generation: output[1],
-            },
-            width,
-            height,
-            binding_generation: binding.parse().unwrap(),
-            source: source.parse().unwrap(),
-            role: match role {
-                "bar" => TargetRole::Bar,
-                "popout" => TargetRole::Popout,
-                "overlay" => TargetRole::Overlay,
-                _ => panic!("{role}"),
-            },
-        }],
+        channel,
+        max_bar_sources,
+        overlay: true,
     };
-    let matching = Matching {
-        pair: Pair::Same,
-        rows: vec![match row {
-            "held" => Row::Held,
-            "newer" => Row::Newer,
-            "retiring" => Row::Retiring,
-            "stale" => Row::Stale,
-            "ungranted" => Row::Ungranted,
-            "mismatch" => Row::Mismatch,
-            _ => panic!("{row}"),
-        }],
-        absent: vec![],
-        without_bar: vec![],
+    let read = Record::read(&bytes, connection, &known);
+    assert_eq!(read.is_err(), row == "mismatch", "{args:?} {read:?}");
+    let read = read.ok()?;
+    let found = format!("{:?}", read.matching().rows.last().unwrap());
+    assert_eq!(found.to_lowercase(), row);
+    Some(read)
+}
+
+fn start(loans: &mut Loans, args: &[&str]) -> String {
+    let (id, args) = args.split_last().unwrap();
+    // A record that was read for another connection is never offered from.
+    for (channel, sources) in [(CHANNEL + 1, 2), (CHANNEL, 3)] {
+        if let Some(other) = record(args, channel, sources) {
+            let last = other.discovery().targets.len() - 1;
+            assert_eq!(loans.start(&other, last, resource(id)), None);
+        }
+    }
+    let Some(record) = record(args, CHANNEL, 2) else {
+        return "refused".into();
     };
-    // A record of another grant or channel is never offered from.
-    let mut foreign = discovery.clone();
-    foreign.channel += 1;
-    assert_eq!(loans.start(&foreign, &matching, 0, resource(id)), None);
-    match loans.start(&discovery, &matching, 0, resource(id)) {
+    let at = record.discovery().targets.len() - 1;
+    match loans.start(&record, at, resource(id)) {
         None => "refused".into(),
         Some(offer) => {
-            let target = &discovery.targets[0];
+            let target = &record.discovery().targets[at];
             assert_eq!(offer.allocation, target.allocation);
             assert_eq!(offer.output, target.output);
             assert_eq!(offer.resource, resource(id));
