@@ -348,8 +348,12 @@ impl Bars {
         let of = |popout: &&mut Popout| popout.surface.stage == Stage::Lent;
         let bar = self.bars.iter_mut().find(|bar| bar.surface.is(allocation));
         if let Some(bar) = bar {
-            bar.surface.stage = Stage::Ready;
-            if !accepted {
+            bar.surface.stage = match end {
+                // Session ends the allocation. That news can come after this.
+                LoanEnd::Stale => Stage::Gone,
+                _ => Stage::Ready,
+            };
+            if !accepted && end != LoanEnd::Stale {
                 let text = format!("the picture of a bar was not taken: {end:?}");
                 self.trouble.push((bar.binding, text));
             }

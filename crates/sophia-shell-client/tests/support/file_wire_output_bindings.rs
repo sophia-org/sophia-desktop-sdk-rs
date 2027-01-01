@@ -1008,6 +1008,18 @@ fn asked(connection: &mut ShellConnection, peer: &mut Peer, ask: &Ask) -> Sent {
 
 /// `status` 1 grants what was asked, in as many pixels. The others are zero.
 fn result(peer: &mut Peer, sent: &Sent, status: u16, reason: u16, allocation: (u64, u64)) {
+    scaled_result(peer, sent, status, reason, allocation, 1);
+}
+
+/// The scale is its own generation.
+fn scaled_result(
+    peer: &mut Peer,
+    sent: &Sent,
+    status: u16,
+    reason: u16,
+    allocation: (u64, u64),
+    scale: u32,
+) {
     let (request, transaction, binding_generation) = sent;
     let granted = status == 1;
     let one = u32::from(granted);
@@ -1027,7 +1039,7 @@ fn result(peer: &mut Peer, sent: &Sent, status: u16, reason: u16, allocation: (u
             generation: allocation.1,
         },
         parent: request.parent,
-        scale_generation: one.into(),
+        scale_generation: (one * scale).into(),
         logical: ContentLogicalRect {
             x: 0,
             y: 0,
@@ -1037,10 +1049,10 @@ fn result(peer: &mut Peer, sent: &Sent, status: u16, reason: u16, allocation: (u
         pixel: ContentPixelRect {
             x: 0,
             y: 0,
-            width,
-            height,
+            width: width * scale,
+            height: height * scale,
         },
-        scale_numerator: one,
+        scale_numerator: one * scale,
         scale_denominator: one,
         allowed_reservation_extent: 0,
         margins: request.margins,

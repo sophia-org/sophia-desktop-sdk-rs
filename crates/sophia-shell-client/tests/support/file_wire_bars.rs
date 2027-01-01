@@ -9,6 +9,9 @@ mod program;
 
 thread_local!(static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) });
 
+type Opens = Vec<(TransactionId, ShellFrameStreamKey, u64)>;
+thread_local!(static OPENS: RefCell<Opens> = const { RefCell::new(Vec::new()) });
+
 fn said() -> Vec<String> {
     LINES.with(|lines| lines.take())
 }
@@ -33,10 +36,30 @@ struct Session {
     scenes: Vec<BoundCommit>,
     answers: Vec<ContentActionAck>,
     epoch: u64,
+    /// Of output 2.
+    scale: u32,
+    /// The bindings that were asked for anything, in order.
+    asked: Vec<u64>,
+    /// Offers get no answer while this is set.
+    mute: bool,
+    /// Popouts that are asked for wait here while this is set.
+    late: Option<Vec<Sent>>,
 }
 
 impl Session {
     fn start(pointer: bool) -> Self {
+        let mut session = Self::open(pointer);
+        let peer = &mut session.peer;
+        serve(peer, "outputs", 0x501, "outputs-5");
+        say(peer, "say-outputs-5");
+        serve(peer, NODE, 0x902, "bindings-2");
+        announcement(peer, OUTPUT_BINDINGS, 5, 0x902);
+        session.run();
+        assert_eq!(said(), ["r22 ready 1 1 1", "r22 ready 2 2 2"]);
+        session
+    }
+
+    fn open(pointer: bool) -> Self {
         let (mut connection, mut peer) = if pointer {
             open_pointer()
         } else {
@@ -45,13 +68,9 @@ impl Session {
         peer.hold_pixel_offers = true;
         let (sources, files) = (0..3).map(|_| ExclusivePanel::for_tests().unwrap()).unzip();
         connection.give_pixel_sources(sources).unwrap();
-        serve(&mut peer, "outputs", 0x501, "outputs-5");
-        say(&mut peer, "say-outputs-5");
-        serve(&mut peer, NODE, 0x902, "bindings-2");
-        announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x902);
         said();
         let log = |line: &str| LINES.with(|lines| lines.borrow_mut().push(line.into()));
-        let mut session = Self {
+        Self {
             bars: program::Bars::new(connection, log),
             peer,
             files,
@@ -63,20 +82,103 @@ impl Session {
             scenes: vec![],
             answers: vec![],
             epoch: 0,
+            scale: 1,
+            asked: vec![],
+            mute: false,
+            late: None,
+        }
+    }
+
+    /// Both files with the same facts. Output 1 keeps its binding.
+    fn outputs(&mut self, facts: u64, listed: bool, b: Option<BindingState>) {
+        let file = decode_shell_file_outputs(&shared("outputs-5")).unwrap();
+        let ShellContentRecord::OutputFacts(mut value) = file.record else {
+            panic!()
         };
-        session.run();
-        assert_eq!(said(), ["r22 ready 1 1 1", "r22 ready 2 2 2"]);
-        session
+        value.facts_generation = facts;
+        value.outputs.sort_by_key(|row| row.output.id);
+        let output = value.outputs[1].output;
+        value.outputs[1].scale_numerator = self.scale;
+        value.outputs[1].scale_generation = self.scale.into();
+        value.outputs.truncate(if listed { 2 } else { 1 });
+        let mut rows = vec![OutputBinding {
+            output: value.outputs[0].output,
+            state: Bound {
+                generation: 1,
+                source: 1,
+            },
+        }];
+        rows.extend(b.map(|state| OutputBinding { output, state }));
+        let record = ShellFileTransactionRecord {
+            transaction: file.transaction,
+            record: ShellContentRecord::OutputFacts(value),
+        };
+        let header = object_header(ShellFileKind::Outputs, EPOCH);
+        let bytes = encode_shell_file_outputs(header, &record).unwrap();
+        publish(&mut self.peer, "outputs", 0x500 + facts, bytes, usize::MAX);
+        let object = ShellFileKind::Outputs as u16;
+        announcement(&mut self.peer, object, facts, 0x500 + facts);
+        let value = OutputBindings {
+            facts_generation: facts,
+            bindings_revision: facts,
+            rows,
+            ..bindings(facts, facts, 1)
+        };
+        announce(&mut self.peer, &value, 0x900 + facts);
+    }
+
+    /// Steps 4 to 6 of a change to output 2: everything of its binding is ended
+    /// and given back. Nothing that it lent or showed is left.
+    fn settle(&mut self, reason: u16) {
+        let on = |held: &Held| held.sent.0.output.id == 2;
+        self.held
+            .sort_by_key(|held| std::cmp::Reverse(held.sent.0.role));
+        let (ended, kept) = std::mem::take(&mut self.held).into_iter().partition(on);
+        self.held = kept;
+        self.discover();
+        let ended: Vec<Held> = ended;
+        for held in &ended {
+            result(&mut self.peer, &held.sent, 4, reason, (held.id, 1));
+        }
+        self.close_stream(ended[0].sent.2);
+        for offer in std::mem::take(&mut self.waiting) {
+            self.returned(&offer, false);
+        }
+        let of = |scene: &&BoundCommit| scene.commit.candidate.output.id == 2;
+        let scene = self.scenes.iter().rev().find(of).unwrap();
+        let shown = scene.commit.candidate.placements.clone();
+        for placement in shown.iter().rev() {
+            self.released(placement.resource);
+        }
+    }
+
+    fn close_stream(&mut self, binding_generation: u64) {
+        let of = |open: &&(TransactionId, ShellFrameStreamKey, u64)| open.2 == binding_generation;
+        let open = OPENS.with(|o| o.borrow().iter().rev().find(of).cloned());
+        let (transaction, key, _) = open.unwrap();
+        let header = self.header(ShellFileKind::FrameStreamClosed);
+        let record = ShellFrameRecord::Closed {
+            transaction,
+            key,
+            reason: 1,
+        };
+        let event = BoundFrame {
+            record,
+            binding_generation,
+        };
+        self.peer.push(frame::encode(header, &event).unwrap());
     }
 
     fn run(&mut self) {
         for _ in 0..80 {
             assert!(self.bars.step().unwrap());
             self.peer.pump();
-            while let Some(held) = self.peer.pixel_offers.pop_front() {
+            while !self.mute
+                && let Some(held) = self.peer.pixel_offers.pop_front()
+            {
                 let offer = Offer::decode(&held.data).unwrap();
                 self.peer.answer_write(held.tag, 128);
-                self.pixel(b"SP1Q", &offer);
+                self.pixel(b"SP1Q", &offer, 0);
                 if self.stuck == Some(self.source(&offer)) {
                     self.waiting.push(offer);
                 } else {
@@ -109,13 +211,13 @@ impl Session {
         }
     }
 
-    fn pixel(&mut self, magic: &[u8; 4], offer: &Offer) {
+    fn pixel(&mut self, magic: &[u8; 4], offer: &Offer, reason: u64) {
         let size = offer.width as u64 | (offer.height as u64) << 32;
         let whole = offer.width as u64 * offer.height as u64 * 4;
         let tail = if magic == b"SP1Q" {
             [0, size, whole, 0]
         } else {
-            [0; 4]
+            [0, 0, 0, reason]
         };
         let ids = [EPOCH, 3, 3, self.peer.take_sequence(), offer.number];
         let resource = [offer.resource.id, offer.resource.generation];
@@ -127,18 +229,24 @@ impl Session {
 
     /// Checks every pixel of the copy and gives the source back.
     fn copied(&mut self, offer: &Offer) {
+        self.returned(offer, true);
+    }
+
+    fn returned(&mut self, offer: &Offer, accepted: bool) {
         let whole = offer.width as usize * offer.height as usize * 4;
         let mut pixels = vec![0; whole];
-        let file = &self.files[self.source(offer) as usize - 1];
-        file.read_exact_at(&mut pixels, 0).unwrap();
-        assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255));
+        if accepted {
+            let file = &self.files[self.source(offer) as usize - 1];
+            file.read_exact_at(&mut pixels, 0).unwrap();
+            assert!(pixels.chunks(4).all(|pixel| pixel[3] == 255));
+        }
         let status = ContentResourceStatus {
             grant: GRANT,
             resource: offer.resource,
-            status: 2,
-            reason: 0,
+            status: if accepted { 2 } else { 4 },
+            reason: if accepted { 0 } else { 11 },
             next_ordinal: 0,
-            admitted_bytes: whole as u64,
+            admitted_bytes: if accepted { whole as u64 } else { 0 },
         };
         let header = self.header(ShellFileKind::ResourceStatus);
         let record = ShellFileTransactionRecord {
@@ -147,7 +255,7 @@ impl Session {
         };
         let event = encode_shell_file_resource_status(header, &record).unwrap();
         self.peer.push(event);
-        self.pixel(b"SP1R", offer);
+        self.pixel(b"SP1R", offer, if accepted { 0 } else { 11 });
     }
 
     fn released(&mut self, resource: ContentResourceId) {
@@ -165,6 +273,8 @@ impl Session {
     }
 
     fn discover(&mut self) {
+        let two = self.scale;
+        let scale = |held: &Held| if held.source == 2 { two } else { 1 };
         let row = |held: &Held| {
             let (request, _, binding) = &held.sent;
             [
@@ -172,8 +282,8 @@ impl Session {
                 1,
                 request.output.id,
                 request.output.generation,
-                request.desired_width.into(),
-                request.desired_height.into(),
+                u64::from(request.desired_width * scale(held)),
+                u64::from(request.desired_height * scale(held)),
                 *binding,
                 held.source | u64::from(request.role) << 32,
             ]
@@ -192,6 +302,10 @@ impl Session {
                     panic!()
                 };
                 let sent = (request, record.value.transaction, record.binding_generation);
+                self.asked.push(sent.2);
+                if let Some(late) = self.late.as_mut().filter(|_| sent.0.role == 2) {
+                    return late.push(sent);
+                }
                 if sent.0.operation == 3 {
                     let at = self.held.iter().position(|held| held.id == sent.0.prior.id);
                     // Refused if the allocation is already over.
@@ -203,7 +317,8 @@ impl Session {
                 }
                 self.allocations += 1;
                 let (id, source) = (self.allocations, sent.0.output.id);
-                result(&mut self.peer, &sent, 1, 0, (id, 1));
+                let scale = if source == 2 { self.scale } else { 1 };
+                scaled_result(&mut self.peer, &sent, 1, 0, (id, 1), scale);
                 self.held.push(Held { sent, id, source });
                 self.discover();
             }
@@ -218,6 +333,10 @@ impl Session {
                     ttl_millis: 100,
                 };
                 let header = self.header(ShellFileKind::FrameStreamOpened);
+                OPENS.with(|o| {
+                    o.borrow_mut()
+                        .push((transaction, key, bound.binding_generation))
+                });
                 let event = BoundFrame { record, ..bound };
                 self.peer.push(frame::encode(header, &event).unwrap());
             }
@@ -414,4 +533,213 @@ fn a_scene_that_is_refused_without_a_popout_ends_the_program() {
     });
     let text = error.unwrap().to_string();
     assert_eq!(text, "binding 1: a scene was refused, reason 11");
+}
+
+#[test]
+fn an_idle_stream_ends_and_the_next_click_opens_another() {
+    for popout in [false, true] {
+        for reason in [1, 6] {
+            OPENS.with(|o| o.borrow_mut().clear());
+            let mut session = Session::start(false);
+            if popout {
+                session.press(1, 1, 2);
+                session.run();
+            }
+            for (transaction, key, binding_generation) in OPENS.with(|o| o.borrow().clone()) {
+                let header = session.header(ShellFileKind::FrameStreamClosed);
+                let record = ShellFrameRecord::Closed {
+                    transaction,
+                    key,
+                    reason,
+                };
+                let event = BoundFrame {
+                    record,
+                    binding_generation,
+                };
+                session.peer.push(frame::encode(header, &event).unwrap());
+            }
+            session.run();
+            let before = session.scenes.len();
+            assert_eq!(OPENS.with(|o| o.borrow().len()), 2);
+            session.press(2, 1, if popout { 0 } else { 1 });
+            session.run();
+            assert_eq!(session.new_scenes(before), [(1, 1)]);
+            session.press(3, 2, 1);
+            session.run();
+            assert_eq!(session.new_scenes(before), [(1, 1), (2, 1)]);
+            assert_eq!(OPENS.with(|o| o.borrow().len()), 4);
+        }
+    }
+}
+
+/// Output 2 is lost with its popout, lost again during a loan, and rescaled.
+/// Output 1 keeps its allocation and its binding through all of it.
+#[test]
+fn a_bar_survives_every_change_to_the_other_output() {
+    let bound = |generation| {
+        Some(Bound {
+            generation,
+            source: 2,
+        })
+    };
+    let retiring = |generation| {
+        Some(BindingState::Retiring {
+            generation,
+            source: 2,
+        })
+    };
+    for pointer in [false, true] {
+        OPENS.with(|o| o.borrow_mut().clear());
+        let mut session = Session::open(pointer);
+        session.outputs(1, false, None);
+        session.run();
+        assert_eq!(said(), ["r22 ready 1 1 1"]);
+        session.outputs(2, true, bound(2));
+        session.run();
+        assert_eq!(said(), ["r22 ready 2 2 2"]);
+        // Lost with its popout on the screen. Nothing is asked for it.
+        session.press(1, 2, 2);
+        session.run();
+        assert_eq!(said(), ["r22 action 2 2", "r22 popout 2"]);
+        session.outputs(3, false, retiring(2));
+        session.run();
+        session.settle(7);
+        session.run();
+        session.outputs(4, false, None);
+        session.run();
+        assert_eq!(session.asked, [1, 2, 2]);
+        assert_eq!(session.new_scenes(0), [(1, 1), (2, 1), (2, 2)]);
+        // The popout is free for output 1.
+        session.press(2, 1, 2);
+        session.run();
+        session.press(3, 1, 0);
+        session.run();
+        let lines = ["r22 action 1 2", "r22 popout 1", "r22 dismiss 1"];
+        assert_eq!(said(), lines);
+        assert_eq!(session.new_scenes(3), [(1, 2), (1, 1)]);
+        session.outputs(5, true, bound(3));
+        session.run();
+        assert_eq!(said(), ["r22 ready 2 3 2"]);
+        // Lost while Session holds its source.
+        session.stuck = Some(2);
+        session.press(4, 2, 1);
+        session.run();
+        session.press(5, 1, 1);
+        session.run();
+        assert_eq!(said(), ["r22 action 2 1", "r22 action 1 1"]);
+        assert_eq!(session.new_scenes(5), [(2, 1), (1, 1)]);
+        assert_eq!(session.waiting.len(), 1);
+        session.outputs(6, false, retiring(3));
+        session.run();
+        session.settle(7);
+        session.stuck = None;
+        session.run();
+        session.outputs(7, false, None);
+        session.press(6, 1, 1);
+        session.run();
+        assert_eq!(said(), ["r22 action 1 1"]);
+        assert_eq!(session.new_scenes(7), [(1, 1)]);
+        session.outputs(8, true, bound(4));
+        session.run();
+        assert_eq!(said(), ["r22 ready 2 4 2"]);
+        // Only the scale changes.
+        session.scale = 2;
+        session.outputs(9, true, retiring(4));
+        session.run();
+        session.settle(8);
+        session.run();
+        session.outputs(10, true, bound(5));
+        session.run();
+        assert_eq!(said(), ["r22 ready 2 5 2"]);
+        let scene = session.scenes.last().unwrap();
+        let heights = scene.targets.iter().map(|target| target.0.bounds_px.height);
+        assert!(heights.eq([48, 48]));
+        // The stream of output 1 was idle for too long.
+        session.close_stream(1);
+        session.press(7, 1, 1);
+        session.run();
+        assert_eq!(said(), ["r22 action 1 1"]);
+        assert_eq!(session.new_scenes(8), [(2, 1), (2, 1), (1, 1)]);
+        let of = |scene: &&BoundCommit| scene.binding_generation == 1;
+        let mut of_one = session.scenes.iter().filter(of);
+        let same = |scene: &BoundCommit| scene.commit.candidate.surfaces[0].allocation.id == 21;
+        assert!(of_one.all(same));
+        let streams = OPENS.with(|o| o.borrow().iter().map(|open| open.2).collect::<Vec<_>>());
+        assert_eq!(streams, [1, 2, 3, 4, 5, 1]);
+        assert_eq!(session.held.len(), 2);
+    }
+}
+
+/// What the client sent before it could know that the output was lost.
+#[test]
+fn late_work_for_a_lost_output_does_no_harm() {
+    const LOST: u64 = 2;
+    let bound = |generation| {
+        Some(Bound {
+            generation,
+            source: 2,
+        })
+    };
+    let retiring = Some(BindingState::Retiring {
+        generation: LOST,
+        source: 2,
+    });
+    for case in ["stale offer", "painted", "popout"] {
+        let mut session = Session::open(false);
+        session.outputs(1, true, bound(LOST));
+        session.run();
+        said();
+        match case {
+            // The refusal comes before the news.
+            "stale offer" => {
+                session.mute = true;
+                session.press(1, 2, 1);
+                session.run();
+                let offer = session.peer.pixel_offers.pop_front().unwrap();
+                session.peer.answer_error(offer.tag, 116);
+                session.mute = false;
+                session.run();
+            }
+            // The picture of output 2 waits for the answer to output 1.
+            "painted" => {
+                session.mute = true;
+                session.press(1, 1, 1);
+                session.run();
+                session.press(2, 2, 1);
+                session.run();
+                assert_eq!(session.peer.pixel_offers.len(), 1);
+            }
+            _ => {
+                session.late = Some(vec![]);
+                session.press(1, 2, 2);
+                session.run();
+            }
+        }
+        session.outputs(2, false, retiring);
+        session.run();
+        let late = session.late.take();
+        session.settle(7);
+        session.run();
+        session.mute = false;
+        session.outputs(3, true, bound(3));
+        session.run();
+        // The answer comes after the fresh binding was read.
+        for mut sent in late.into_iter().flatten() {
+            sent.0.anchor_parent_rect = ContentPixelRect::default();
+            result(&mut session.peer, &sent, 2, 1, (0, 0));
+        }
+        session.run();
+        assert_eq!(said().last().unwrap(), "r22 ready 2 3 2", "{case}");
+        for output in [1, 2] {
+            session.press(output * 10, output, 2);
+            session.run();
+            session.press(output * 10 + 1, output, 0);
+            session.run();
+        }
+        let lines = [1, 2].map(|output| {
+            let of = |line: &str| line.replace('#', &output.to_string());
+            ["r22 action # 2", "r22 popout #", "r22 dismiss #"].map(of)
+        });
+        assert_eq!(said(), lines.concat(), "{case}");
+    }
 }
