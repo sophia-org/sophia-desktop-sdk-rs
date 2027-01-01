@@ -307,6 +307,7 @@ impl ShellConnection {
         &mut self,
         transaction: TransactionId,
     ) -> Result<Option<Admission>, Error> {
+        #[cfg(feature = "experimental-output-bindings")]
         self.wire.refuse_submission()?;
         let units = self.wire.encode_pointer_ack(transaction)?;
         self.admit_pointer(units)
@@ -324,6 +325,7 @@ impl ShellConnection {
         event_id: u64,
         disposition: u16,
     ) -> Result<Option<Admission>, Error> {
+        #[cfg(feature = "experimental-output-bindings")]
         self.wire.refuse_submission()?;
         let units = self
             .wire
