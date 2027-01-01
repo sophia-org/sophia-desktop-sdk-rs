@@ -1,7 +1,6 @@
 //! Take the descriptors that the launcher supplied and sign in to Session.
-use sophia_image_producer::ExclusivePanel;
 use sophia_launch_client::Client;
-use sophia_shell_client::{ShellClientOptions, ShellConnection};
+use sophia_shell_client::{ExclusivePanel, ShellClientOptions, ShellConnection};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     os::{

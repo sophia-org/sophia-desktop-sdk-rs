@@ -167,9 +167,10 @@ offer shell revision 21 or issue admin version 2 commands.
 ## Shell revision 22, selection, Limits and reading the bindings
 
 The [revision 22 draft](../spec/sophia-shell-r22.md) lets one bar connection
-serve several outputs. This SDK implements three parts of it, as hidden codecs
-behind the `experimental-shell-r22` feature of `sophia-shell-protocol`, which is
-off by default and turns on the revision 20 codecs:
+serve several outputs. An outside client uses it through `sophia-shell-client`, as
+[below](#a-revision-22-bar-in-your-own-crate). The codecs under it are hidden, behind
+the `experimental-shell-r22` feature of `sophia-shell-protocol`, which is off by
+default and turns on the revision 20 codecs:
 
 - Selection and Limits, with the choices of the first Linux host: the base
   `0x430040781` alone or with `TARGET_POINTER`. The other three extensions
@@ -312,8 +313,75 @@ programs need the feature `experimental-output-bindings`.
 - The SDK picks the transactions of the acks. An ack may wait in the queue, and
   new work waits for it. If Session refuses one, the connection ends.
 
-No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
-object records and 114 allocation records.
+Both SDKs replay the same 27 object records and 114 allocation records.
+
+### A revision 22 bar in your own crate
+
+It works on Linux x86-64 only and is off by default. The draft can still change, so
+pin one signed commit of this SDK:
+
+```toml
+[dependencies]
+sophia-launch-client = { git = "...", rev = "..." }
+sophia-shell-protocol = { git = "...", rev = "..." }
+sophia-shell-client = { git = "...", rev = "...", features = ["experimental-output-bindings"] }
+```
+
+Every type in the calls above comes from `sophia_shell_client` or is a plain record of
+`sophia_shell_protocol`. Do not name `shell_r20`, `shell_r22` or `pixel_records`: they
+are not an interface. `examples/sophia-bars-rs` is such a client. Its `launch.rs`
+signs in and `bars.rs` runs the loop.
+
+1. Take the sources with `ExclusivePanel::inherit_sources`, sign in, attach with
+   `ShellClientOptions::panel_outputs` or `panel_outputs_pointer`, and call
+   `give_pixel_sources`.
+2. Wait with `wait_for_io` and call `poll_io`. Then empty `take_output_bindings`,
+   `take_content`, `take_ended_loan`, `take_frame` and `take_pointer`.
+3. For each Bound row, ask for a bar, paint and offer its picture, open its stream
+   and commit.
+
+The library reports these endings, and the client decides what follows. The example
+does this:
+
+- `LoanEnd::Cancelled` on a bar that is still Bound: it offers the same picture once
+  more. After a second one it waits for a click on that bar.
+- Outcome kind 3, reason 11 on a commit that changes only the bar: it keeps the
+  accepted picture and commits it again after a click on that bar. Nothing tells the
+  client when a lock cover has gone, so do not try again in a loop.
+- `LoanEnd::Stale`: the allocation is over. The news of it can come later.
+
+### What has run against a real Session
+
+The example ran in disposable Linux guests on signed private Sophia commits that have
+not landed. Session, its content pass and its input routing were real. The flips, the
+clicks and the changes of outputs were supplied, and the picture was composed in
+software. Each run had two outputs and two sources, once side by side with the base and
+once stacked with `TARGET_POINTER`. The C programs passed the same runs. Fixed outputs
+also ran in the other two pairings and with two equal sizes.
+
+| Run | Rows of the test matrix in Sophia decision `xy78yqjg` | SDK commit | Sophia commit |
+| --- | --- | --- | --- |
+| fixed outputs, one popout | m01 to m03, m21 | `972abfc33d35f5ba569f4ce4f0e8a242895132aa` | `3403c0ffc758770cc9c550f345ccb008fef3d749` |
+| outputs come, go and change scale | m11 to m14, m17, m25 | `58afcd2adb84283a919d9b7f32704acdd84121f9` | `86610f359f7716bd03af95aff260aee91521a457` |
+| offset, gap and mixed scale | m04 to m07 | the same | `9c30720c33eb76183c0a901dc4b04960cc2d54f2` |
+| lock and unlock of idle bars | m19 | the same | `62ce7eb552c6fc41f734f992620a6507276d69db` |
+| an output moves | m15 | the same | `2060e61c7e699f9da52b217d7409be68f535b001` |
+
+- The client requires `0x430040781`, or `0x470040781` with `TARGET_POINTER`. Session
+  answered `0x430040783` and `0x470040783`, which adds `CONTENT_DISCRETE_INPUT`.
+  Both ran in every row. No run sent hover, press, drag or steps.
+- m01 ran with two sources, and its golden row has three. m07 ran with bars 24 thick,
+  and its golden row has 26.
+- Scripted tests only, in later commits than those above: both recoveries after a
+  cancelled loan (m20) and a cancelled commit.
+- No run: an unsupported scale (m08), a mirror group (m09), more outputs than sources
+  (m10), a change of outputs that is rolled back (m18), named openings (m22 to m24), and
+  refused launches (m26 to m28). Session always publishes its rows by output id, so
+  reordered rows (m16) cannot occur there.
+- This SDK cannot offer the overlay, popout keys or named openings. Three sources are
+  accepted and have only scripted tests.
+- A cancelled commit that removes a dismissed popout still ends the example.
+- No run used a real display, scanout or a change made by a real output proposal.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records
 

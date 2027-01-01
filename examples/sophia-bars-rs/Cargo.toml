@@ -9,7 +9,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
-sophia-image-producer = { path = "../../crates/sophia-image-producer" }
 sophia-launch-client = { path = "../../crates/sophia-launch-client" }
 sophia-shell-client = { path = "../../crates/sophia-shell-client" }
 sophia-shell-protocol.workspace = true
@@ -17,7 +16,7 @@ libc = "0.2"
 
 [features]
 # Private trial. Without it the two programs are not built.
-experimental-output-bindings = ["sophia-shell-client/experimental-output-bindings", "sophia-image-producer/experimental-pixel-sources"]
+experimental-output-bindings = ["sophia-shell-client/experimental-output-bindings"]
 
 [[bin]]
 name = "sophia-bars-rs"

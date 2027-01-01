@@ -1,13 +1,9 @@
 //! What is on each output, and the next step for each of them.
 use sophia_shell_client::{
-    Change, Custody, LoanEnd, OwnedRingSlotFill, PointerInput, Scene, ShellClientError,
-    ShellConnection, Ticket,
+    Ask, BindingState, Change, Custody, LoanEnd, OutputBinding, OwnedRingSlotFill, PointerInput,
+    Scene, ShellClientError, ShellConnection, Ticket, Want,
 };
 use sophia_shell_protocol::shell_files::{ShellFileKind, ShellFrameRecord};
-use sophia_shell_protocol::shell_r22::{
-    BindingState, OutputBinding,
-    client::{Ask, Want},
-};
 use sophia_shell_protocol::*;
 use std::{collections::VecDeque, io::Write, time::Duration};
 
