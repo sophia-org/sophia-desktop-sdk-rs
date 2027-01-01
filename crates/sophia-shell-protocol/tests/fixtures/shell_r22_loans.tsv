@@ -1,6 +1,7 @@
 # Two pixel sources at draft revision 22: each step, its result and both sources after it.
 # The answers were written by hand from the draft, not taken from an implementation.
 # A source lists the accepted pictures that Session has not released yet, as live ID.GENERATION/BINDING in id order.
+# limits gives max_resource_ids and max_live_resources. Without that step both are 64.
 # case, step, action, arguments, result, source 1, source 2
 both-crossed	1	start	1 bar held 11 21.1 5.7 64x2 101.1	1	1/11/offered+w	free
 both-crossed	2	written	1 ok	ok	1/11/offered	free
@@ -319,3 +320,39 @@ settles-while-the-neighbour-writes	5	release	1 101.1 11	settled 11 cancelled	fre
 settles-while-the-neighbour-writes	6	start	1 bar held 13 23.1 5.7 64x2 101.2	refused	free	2/12/offered+w
 settles-while-the-neighbour-writes	7	written	2 ok	ok	free	2/12/offered
 settles-while-the-neighbour-writes	8	start	1 bar held 13 23.1 5.7 64x2 101.2	3	3/13/offered+w	2/12/offered
+live-pictures-and-open-loans-count	1	limits	8 2	ok	free	free
+live-pictures-and-open-loans-count	2	start	1 bar held 11 21.1 5.7 64x2 101.1	1	1/11/offered+w	free
+live-pictures-and-open-loans-count	3	written	1 ok	ok	1/11/offered	free
+live-pictures-and-open-loans-count	4	request	1 101.1 0,0,64,2 512	ok	1/11/requested	free
+live-pictures-and-open-loans-count	5	status	1 101.1 2/0 512	ok	1/11/accepted	free
+live-pictures-and-open-loans-count	6	release	1 101.1 0	settled 11 accepted	free live 101.1/11	free
+live-pictures-and-open-loans-count	7	start	2 bar held 12 22.1 6.7 32x4 201.1	2	free live 101.1/11	2/12/offered+w
+live-pictures-and-open-loans-count	8	written	2 ok	ok	free live 101.1/11	2/12/offered
+live-pictures-and-open-loans-count	9	start	1 bar held 11 21.1 5.7 64x2 301.1	refused	free live 101.1/11	2/12/offered
+live-pictures-and-open-loans-count	10	status	2 201.1 4/11 0	ok	free live 101.1/11	2/12/cancelled
+live-pictures-and-open-loans-count	11	start	1 bar held 11 21.1 5.7 64x2 301.1	refused	free live 101.1/11	2/12/cancelled
+live-pictures-and-open-loans-count	12	release	2 201.1 11	settled 12 cancelled	free live 101.1/11	free
+live-pictures-and-open-loans-count	13	start	1 bar held 11 21.1 5.7 64x2 301.1	3	3/11/offered+w live 101.1/11	free
+live-pictures-and-open-loans-count	14	written	3 again	freed	free live 101.1/11	free
+live-pictures-and-open-loans-count	15	start	2 bar held 12 22.1 6.7 32x4 201.2	4	free live 101.1/11	4/12/offered+w
+live-pictures-and-open-loans-count	16	written	4 ok	ok	free live 101.1/11	4/12/offered
+live-pictures-and-open-loans-count	17	start	1 bar held 11 21.1 5.7 64x2 301.1	refused	free live 101.1/11	4/12/offered
+live-pictures-and-open-loans-count	18	released	101.1 0	released 11	free	4/12/offered
+live-pictures-and-open-loans-count	19	start	1 bar held 11 21.1 5.7 64x2 301.1	5	5/11/offered+w	4/12/offered
+an-id-counts-once-accepted	1	limits	2 2	ok	free	free
+an-id-counts-once-accepted	2	start	1 bar held 11 21.1 5.7 64x2 101.1	1	1/11/offered+w	free
+an-id-counts-once-accepted	3	written	1 ok	ok	1/11/offered	free
+an-id-counts-once-accepted	4	status	1 101.1 4/11 0	ok	1/11/cancelled	free
+an-id-counts-once-accepted	5	release	1 101.1 11	settled 11 cancelled	free	free
+an-id-counts-once-accepted	6	start	1 bar held 11 21.1 5.7 64x2 102.1	2	2/11/offered+w	free
+an-id-counts-once-accepted	7	written	2 again	freed	free	free
+an-id-counts-once-accepted	8	start	1 bar held 11 21.1 5.7 64x2 103.1	3	3/11/offered+w	free
+an-id-counts-once-accepted	9	written	3 ok	ok	3/11/offered	free
+an-id-counts-once-accepted	10	start	2 bar held 12 22.1 6.7 32x4 201.1	refused	3/11/offered	free
+an-id-counts-once-accepted	11	status	3 103.1 4/11 0	ok	3/11/cancelled	free
+an-id-counts-once-accepted	12	release	3 103.1 11	settled 11 cancelled	free	free
+an-id-counts-once-accepted	13	start	1 bar held 11 21.1 5.7 64x2 104.1	refused	free	free
+an-id-counts-once-accepted	14	start	2 bar held 12 22.1 6.7 32x4 201.1	refused	free	free
+an-id-counts-once-accepted	15	start	1 bar held 11 21.1 5.7 64x2 101.2	4	4/11/offered+w	free
+an-id-counts-once-accepted	16	written	4 invalid	freed	free	free
+an-id-counts-once-accepted	17	start	1 bar held 11 21.1 5.7 64x2 101.2	5	5/11/offered+w	free

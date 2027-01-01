@@ -6,6 +6,7 @@ use sophia_shell_protocol::shell_files::*;
 use sophia_shell_protocol::shell_r22::discovery::{Discovery, Target, TargetRole};
 use sophia_shell_protocol::shell_r22::loans::*;
 use sophia_shell_protocol::shell_r22::matching::{Matching, Pair, Row};
+use sophia_shell_protocol::shell_r22::selection::Limits;
 use sophia_shell_protocol::*;
 
 const GRANT: ContentGrant = ContentGrant {
@@ -13,6 +14,29 @@ const GRANT: ContentGrant = ContentGrant {
     content_grant_epoch: 42,
 };
 const CHANNEL: u64 = 43;
+
+fn loans(sources: u16, ids: u32, live: u32) -> Option<Loans> {
+    let mut base = ContentLimits::prototype(GRANT);
+    base.max_resource_ids = ids;
+    base.max_live_resources = live;
+    let base = shell_r20::Limits {
+        base,
+        hover_granted: false,
+        press_granted: false,
+        drag_granted: false,
+        drag_axis_steps: 0,
+        drag_max_rate_millihz: 0,
+        max_overlays: 0,
+        max_overlay_extent_px: 0,
+        max_overlay_bytes: 0,
+        overlay_lifetime_ms: 0,
+    };
+    let limits = Limits {
+        base,
+        max_bar_sources: sources,
+    };
+    Loans::new(&limits, CHANNEL)
+}
 
 fn lines(table: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
     table
@@ -264,19 +288,24 @@ fn state(loans: &Loans, source: u32) -> String {
 #[test]
 fn two_sources_settle_as_listed() {
     let (mut case, mut steps, mut cases) = ("", 0, 0);
-    let fresh = || Loans::new(GRANT, CHANNEL, 2).unwrap();
-    let mut loans = fresh();
+    let fresh = || loans(2, 64, 64).unwrap();
+    let mut trial = fresh();
     for cells in lines(include_str!("fixtures/shell_r22_loans.tsv")) {
         let [name, step, action, args, listed, first, second] = cells[..] else {
             panic!("{cells:?}")
         };
         if name != case {
-            (case, loans) = (name, fresh());
+            (case, trial) = (name, fresh());
             cases += 1;
         }
         let args: Vec<_> = args.split(' ').collect();
         let found = match action {
-            "start" => start(&mut loans, &args),
+            "limits" => {
+                let [ids, live] = [args[0], args[1]].map(|n| n.parse().unwrap());
+                trial = loans(2, ids, live).unwrap();
+                "ok".into()
+            }
+            "start" => start(&mut trial, &args),
             "written" => {
                 let answer = match args[1] {
                     "ok" => Written::Taken,
@@ -284,7 +313,7 @@ fn two_sources_settle_as_listed() {
                     "invalid" | "again" => Written::Refused,
                     other => panic!("{other}"),
                 };
-                match loans.written(args[0].parse().unwrap(), answer) {
+                match trial.written(args[0].parse().unwrap(), answer) {
                     Err(_) => "fault".into(),
                     Ok(()) if answer == Written::Taken => "ok".into(),
                     Ok(()) => "freed".into(),
@@ -293,9 +322,9 @@ fn two_sources_settle_as_listed() {
             _ => {
                 let sequence = step.parse().unwrap();
                 let bytes = event(action, &args, sequence);
-                let before = format!("{loans:?}");
-                assert!(loans.event(&bytes, sequence + 1).is_err());
-                let found = match loans.event(&bytes, sequence) {
+                let before = format!("{trial:?}");
+                assert!(trial.event(&bytes, sequence + 1).is_err());
+                let found = match trial.event(&bytes, sequence) {
                     Ok(Progress::Noted) => "ok".into(),
                     Ok(Progress::Settled { offer, cancelled }) => {
                         let end = if cancelled { "cancelled" } else { "accepted" };
@@ -304,24 +333,31 @@ fn two_sources_settle_as_listed() {
                     Ok(Progress::Released(live)) => format!("released {}", live.binding_generation),
                     Err(_) => "fault".into(),
                 };
-                assert!(found != "fault" || format!("{loans:?}") == before, "{name}");
+                assert!(found != "fault" || format!("{trial:?}") == before, "{name}");
                 found
             }
         };
-        let found = (found, state(&loans, 1), state(&loans, 2));
+        let found = (found, state(&trial, 1), state(&trial, 2));
         let listed = (listed.into(), first.into(), second.into());
         assert_eq!(found, listed, "{name} step {step}");
         steps += 1;
     }
-    assert_eq!((cases, steps), (59, 317));
+    assert_eq!((cases, steps), (61, 353));
 }
 
 #[test]
-fn a_connection_has_one_to_three_sources() {
-    for (sources, made) in [(0, false), (1, true), (3, true), (4, false)] {
-        assert_eq!(Loans::new(GRANT, CHANNEL, sources).is_some(), made);
+fn the_limits_give_one_to_three_sources_and_enough_ids() {
+    for (sources, ids, live, made) in [
+        (0, 2, 2, false),
+        (1, 2, 2, true),
+        (3, 2, 2, true),
+        (4, 2, 2, false),
+        (2, 1, 2, false),
+        (2, 2, 0, false),
+    ] {
+        assert_eq!(loans(sources, ids, live).is_some(), made);
     }
-    let mut one = Loans::new(GRANT, CHANNEL, 1).unwrap();
+    let mut one = loans(1, 2, 2).unwrap();
     let args = "2 bar held 12 22.1 6.7 32x4 201.1";
     assert_eq!(
         start(&mut one, &args.split(' ').collect::<Vec<_>>()),

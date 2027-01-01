@@ -7,6 +7,7 @@
 //! between bindings, so the rules for resource ids here do not fit one.
 use super::discovery::{Discovery, TargetRole};
 use super::matching::{Matching, Row};
+use super::selection::{self, Limits};
 use super::{Checked, SOURCES, require};
 use crate::byte_cursor::Cursor;
 use crate::shell_files::{
@@ -75,7 +76,7 @@ impl Area {
                 .then_some(u64::from(length.unsigned_abs()))
         };
         let bytes = side(self.x, self.width)? * side(self.y, self.height)? * 4;
-        (bytes <= u64::from(super::selection::BAR_SOURCE_BYTES)).then_some(bytes)
+        (bytes <= u64::from(selection::BAR_SOURCE_BYTES)).then_some(bytes)
     }
 }
 
@@ -377,19 +378,30 @@ pub struct Loans {
     /// The last offer number used, refused or not.
     number: u64,
     sources: Vec<Source>,
-    /// In the order of their ids. Session bounds how many it accepts.
+    /// In the order of their ids.
     known: Vec<Known>,
+    max_ids: usize,
+    /// Of live pictures and open loans together.
+    max_live: usize,
 }
 
 impl Loans {
-    /// `max_bar_sources` is the value of the connection's Limits, 1 to 3.
-    pub fn new(grant: ContentGrant, channel: u64, max_bar_sources: u32) -> Option<Self> {
-        SOURCES.contains(&max_bar_sources).then(|| Self {
-            grant,
+    /// `limits` are those of the connection. `None` if they have no source, or
+    /// fewer resource ids than live resources.
+    pub fn new(limits: &Limits, channel: u64) -> Option<Self> {
+        let content = &limits.base.base;
+        let (max_ids, max_live) = (content.max_resource_ids, content.max_live_resources);
+        let usable = SOURCES.contains(&u32::from(limits.max_bar_sources))
+            && max_live != 0
+            && max_live <= max_ids;
+        usable.then(|| Self {
+            grant: content.grant,
             channel,
             number: 0,
-            sources: vec![Source::default(); max_bar_sources as usize],
+            sources: vec![Source::default(); usize::from(limits.max_bar_sources)],
             known: Vec::new(),
+            max_ids: max_ids as usize,
+            max_live: max_live as usize,
         })
     }
 
@@ -432,6 +444,7 @@ impl Loans {
             // The order of two writes on one file is not promised.
             && !self.loans().any(|loan| loan.unanswered)
             && self.live(target.source).all(|l| l.binding_generation == target.binding_generation)
+            && self.held() < self.max_live
             && self.next(source, resource);
         if !fit {
             return None;
@@ -477,6 +490,7 @@ impl Loans {
             }
             None => {
                 resource.generation == 1
+                    && self.known.len() < self.max_ids
                     && self
                         .known
                         .last()
@@ -489,6 +503,16 @@ impl Loans {
         self.sources
             .iter()
             .filter_map(|source| source.loan.as_ref())
+    }
+
+    /// What counts against `max_live_resources`.
+    fn held(&self) -> usize {
+        self.loans().count()
+            + self
+                .known
+                .iter()
+                .filter(|known| known.live.is_some())
+                .count()
     }
 
     /// The source with the open loan of this offer.
