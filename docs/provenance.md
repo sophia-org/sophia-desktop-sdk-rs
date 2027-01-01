@@ -14,8 +14,13 @@ and adds four golden rows.
 
 Its child, signed private `30171ad0b37b6c76f16811d9dc42fcb16a0995fe`, requires
 one panel per output and matching connection epochs in Limits, with three more
-golden rows, 168 in the three tables. The copies now match that commit. Neither
-has landed, and no layout changed.
+golden rows, 168 in the three tables.
+
+Its child, signed private `698debec50037c33412fe6b8d305368bbedea33c`, orders the
+checks of an `AllocationRequest`, says when its id is used up and how a change
+numbers the allocation, and refuses a zero connection, grant or channel in
+`SP2D`. It adds nine golden rows, 177 in the three tables. The copies now match
+that commit. None of the three has landed, and no layout changed.
 
 This import adds no code. Earlier revisions are unchanged.
 
