@@ -1,10 +1,10 @@
 //! Draft shell revision 22 on a live connection, as far as it goes: the
 //! `OutputBindings` object is announced, fetched and delivered, allocations are
-//! asked for and granted, and `SP2D` is read after both. No Sophia host offers
-//! the revision yet, and nothing falls back to an older one.
+//! asked for and granted, `SP2D` is read after both, and pictures are lent. No
+//! Sophia host offers the revision yet, and nothing falls back to an older one.
 //!
-//! shortcut: nothing can be drawn. Allow the other submissions once the sources
-//! and streams of each binding are joined.
+//! shortcut: no picture is shown. Allow the other submissions once the streams
+//! of each binding are joined.
 use super::{FileWire, O_RDWR, QueuedKind, opening::Opening};
 use crate::{
     ShellClientError as Error, ShellClientOptions, ShellConnection, Ticket, wire::Inbound,
@@ -26,7 +26,9 @@ pub(super) use selection::REVISION;
 
 pub(super) struct Bindings {
     pub(super) max_bar_sources: u32,
-    client: Client,
+    pub(super) client: Client,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) lending: super::lending::Lending,
     /// Of the one file that is being fetched, with the qid asked for.
     pin: Option<(u64, Pin)>,
     /// The qid of the last `OutputBindings` read.
@@ -93,6 +95,9 @@ impl Bindings {
         let state = Self {
             max_bar_sources: limits.max_bar_sources.into(),
             client,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            lending: super::lending::Lending::new(&limits, channel)
+                .ok_or(Error::Protocol("resource limits"))?,
             pin: None,
             read: None,
             due: false,
@@ -139,6 +144,22 @@ impl Bindings {
         {
             self.client.refused(request.allocation_request_id);
         }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn pull_fid(&self) -> Option<Fid> {
+        match self.pull {
+            Pull::Open(fid) | Pull::Reading(fid, _) => Some(fid),
+            Pull::Closed | Pull::Opening(_) => None,
+        }
+    }
+
+    /// Session still uses the one pair of destinations for popouts.
+    fn popout_in_use(&self) -> bool {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        return self.lending.popout_in_use();
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        false
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -196,6 +217,10 @@ impl FileWire {
         let Some(bindings) = &mut self.bindings else {
             return Ok(false);
         };
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if bindings.lending.reply(tag, reply)? {
+            return Ok(true);
+        }
         match &mut bindings.pull {
             Pull::Opening(opening) => {
                 let Some(ready) = opening.receive(&mut self.pipeline, tag, reply)? else {
@@ -225,6 +250,14 @@ impl FileWire {
 
     /// Every other event belongs to a request that this connection cannot make.
     pub(super) fn check_bindings_event(&self, kind: ShellFileKind) -> Result<(), Error> {
+        // Judged by the loans.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if matches!(
+            kind,
+            ShellFileKind::ResourceStatus | ShellFileKind::ResourceReleased
+        ) {
+            return Ok(());
+        }
         if self.bindings.is_some()
             && !matches!(
                 kind,
@@ -251,8 +284,8 @@ impl ShellClientOptions {
     /// Exact draft revision 22 offer for a protected bar on several outputs,
     /// with no optional extension. Use [`ShellConnection::from_attached`]:
     /// [`Connecting`](crate::Connecting) refuses it. The connection reads
-    /// snapshots, and [`ShellConnection::ask_for_allocation`] is the only
-    /// submission it takes.
+    /// snapshots and lends pictures, and [`ShellConnection::ask_for_allocation`]
+    /// is the only submission it takes.
     pub const fn panel_outputs(handshake_timeout: std::time::Duration) -> Self {
         Self {
             minimum_revision: REVISION,
@@ -294,10 +327,12 @@ impl ShellConnection {
         let draft = match bindings.client.draft(ask) {
             Err(NotAsked::Malformed(error)) => return Err(error.into()),
             _ if busy => return Err(Error::QueueSaturated),
-            Err(NotAsked::NotNow) => {
+            Ok(draft) if !(matches!(ask.want, Want::Popout(_)) && bindings.popout_in_use()) => {
+                draft
+            }
+            _ => {
                 return Err(Error::InvalidArgument("allocation request not allowed now"));
             }
-            Ok(draft) => draft,
         };
         let ShellContentRecord::AllocationRequest(request) = &draft.value.record else {
             return Err(Error::WrongDirection);

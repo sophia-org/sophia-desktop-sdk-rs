@@ -46,6 +46,12 @@ mod descriptor;
 mod drive;
 mod events;
 mod frames;
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    feature = "experimental-output-bindings"
+))]
+pub(crate) mod lending;
 mod native_launcher;
 mod opening;
 #[cfg(all(

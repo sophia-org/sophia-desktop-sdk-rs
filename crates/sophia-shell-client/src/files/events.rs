@@ -260,6 +260,14 @@ impl FileWire {
         if self.pull.is_some() && self.event_buf.starts_with(b"SP1") {
             return self.panel_notice();
         }
+        #[cfg(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            feature = "experimental-output-bindings"
+        ))]
+        if self.bindings.is_some() && self.event_buf.starts_with(b"SP1") {
+            return self.loan_event().inspect_err(|_| self.event_fault = true);
+        }
         if let Err(error) = self.check_record_length(&self.event_buf) {
             self.event_fault = true;
             return Err(error);
@@ -731,6 +739,11 @@ impl FileWire {
                 Event::Published(..) => bindings.announced(&record)?,
                 Event::Inbound(Inbound::Content(_, ShellContentRecord::AllocationResult(_))) => {
                     bindings.answered(&record)?;
+                }
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                Event::ResourceStatus(..)
+                | Event::Inbound(Inbound::Content(_, ShellContentRecord::ResourceReleased(_))) => {
+                    bindings.lending.event(&record, sequence)?;
                 }
                 _ => {}
             }

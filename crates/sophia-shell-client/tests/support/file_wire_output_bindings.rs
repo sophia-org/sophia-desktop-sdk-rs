@@ -1263,3 +1263,7 @@ fn a_result_that_answers_nothing_ends_the_connection() {
     fail(&mut connection, &mut peer);
     assert!(!matches!(connection.take_content(), Ok(Some(_))));
 }
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[path = "file_wire_lending.rs"]
+mod lending;

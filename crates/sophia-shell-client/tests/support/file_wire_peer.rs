@@ -250,6 +250,9 @@ pub struct Peer {
     /// Offset and count of every read of it.
     pub discovery_reads: Vec<(u64, u32)>,
     pub hold_discovery_reads: bool,
+    /// Keep each write on `pixel-pull-v1` here until the test answers it.
+    pub hold_pixel_offers: bool,
+    pub pixel_offers: VecDeque<Held>,
     held_discovery_reads: Vec<(u16, Vec<u8>)>,
     pub discovery_iounit: u32,
     /// Walk errno per node name, for absent/discovery-error scripting.
@@ -470,6 +473,8 @@ impl Peer {
             discovery_opens: Vec::new(),
             discovery_reads: Vec::new(),
             hold_discovery_reads: false,
+            hold_pixel_offers: false,
+            pixel_offers: VecDeque::new(),
             held_discovery_reads: Vec::new(),
             discovery_iounit: 0,
             upload_replies: VecDeque::new(),
@@ -978,6 +983,9 @@ impl Peer {
                     "frame-submit" => {
                         self.log.push(Logged::FrameSubmit);
                         self.frame_writes.push_back(Held { tag, data });
+                    }
+                    "pixel-pull-v1" if self.hold_pixel_offers => {
+                        self.pixel_offers.push_back(Held { tag, data });
                     }
                     "owned-ring-v1" | "pixel-pull-v1" => {
                         self.control_writes.push(data);

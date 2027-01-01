@@ -224,7 +224,7 @@ them together:
   Session may end an allocation while a request for it is on its way.
 
 It opens and sends nothing. The trial connection below gives it its two files,
-the results and `SP2D`. Loans do not reach it from any connection. Both SDKs run the same
+the results and `SP2D`. Loans stay beside it, so they settle after it has ended. Both SDKs run the same
 123 joined rows and the same 177 cases of real bytes. One of them,
 `a-sixth-live-allocation`, is older than the rule of one popout and now ends at its
 fourth grant.
@@ -262,8 +262,25 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
 `take_content`. A new bar, a popout or a change must be the next record to go. A
 release may wait in the queue. A refused submit owes no result. Each grant causes
 one more read of `SP2D`. Every other submission fails with `UnsupportedOnWire`, so
-nothing can be drawn. The client cannot offer `TARGET_POINTER` here, and no
-connection uses the frame and loan code. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
+no picture is shown yet.
+
+`ExclusivePanel::inherit_sources` maps the sources of the launch from
+`SOPHIA_PIXEL_SOURCE_FDS`, all or none. `give_pixel_sources` takes as many as
+Limits names. `paint_pixels` lends the source of one bar or popout,
+`offer_pixels` writes its `SP1O`, and `take_ended_loan` says how the loan ended.
+
+- Each source has one loan. Loans on different sources settle in any order. A bar
+  and its popout take turns in one source.
+- The SDK names each picture. A target, which is a role on a source, has two
+  resource ids at most and keeps them. Offer numbers rise over the connection.
+- A source is always 4 MiB. A picture is never larger than `max_resource_bytes`.
+- `ESTALE` stops that allocation generation only. `EINVAL` and `EAGAIN` free the
+  source, and the SDK does not try again. Any other answer ends the connection.
+- No popout can be asked for until the last picture of the one before it is
+  released.
+
+The client cannot offer `TARGET_POINTER` here, and no connection uses the frame
+code. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
 object records and 114 allocation records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records

@@ -33,6 +33,12 @@ pub use files::image_adapter::{
     IMAGE_CAPABILITY_DMA_BUF, IMAGE_CAPABILITY_OWNED_RING, IMAGE_CAPABILITY_SEALED, ImageAdapter,
     ImageAdapterError, ImageBeginAdmission, ImageBeginError, ShellImageConfig,
 };
+#[cfg(all(
+    target_os = "linux",
+    target_arch = "x86_64",
+    feature = "experimental-output-bindings"
+))]
+pub use files::lending::{EndedLoan, LoanEnd};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
 pub use native_lifecycle::{PullBindError, PullRebind};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
