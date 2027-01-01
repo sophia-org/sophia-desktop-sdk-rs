@@ -440,6 +440,36 @@ impl Session {
         self.peer.push(event);
     }
 
+    /// The same bindings under the same facts, with the row of output `first` in
+    /// front. The program reads them and sends nothing.
+    fn rows_turn(&mut self, revision: u64, first: u64) {
+        let row = |held: &Held| OutputBinding {
+            output: held.sent.0.output,
+            state: Bound {
+                generation: held.sent.2,
+                source: held.source as u32,
+            },
+        };
+        let mut rows: Vec<_> = self.held.iter().map(row).collect();
+        rows.sort_by_key(|row| row.output.id != first);
+        assert_eq!(rows.len(), 2);
+        let value = OutputBindings {
+            rows,
+            ..bindings(1, revision, 1)
+        };
+        let (asked, scenes) = (self.asked.len(), self.scenes.len());
+        let (opens, drawn) = (OPENS.with(|o| o.borrow().len()), self.drawn.len());
+        let sequence = announce(&mut self.peer, &value, 0x900 + revision);
+        self.run();
+        let read = (NODE.to_owned(), 0x900 + revision);
+        assert_eq!(self.peer.opens.last(), Some(&read));
+        assert!(self.peer.acks.iter().any(|ack| ack.sequence >= sequence));
+        assert_eq!((self.asked.len(), self.scenes.len()), (asked, scenes));
+        assert_eq!(OPENS.with(|o| o.borrow().len()), opens);
+        assert_eq!(self.drawn.len(), drawn);
+        assert_eq!(said(), [""; 0]);
+    }
+
     /// The output and the number of surfaces of each scene after the first ones.
     fn new_scenes(&self, from: usize) -> Vec<(u64, usize)> {
         let of = |scene: &BoundCommit| {
@@ -1012,5 +1042,72 @@ fn a_cancelled_removal_of_the_popout_is_tried_again_after_a_second() {
         assert_eq!(session.held.len(), 2);
         assert_eq!(session.answers.len(), 5);
         assert_eq!(due(&session), 1000);
+    }
+}
+
+/// Output 2 is listed before output 1, and then after it again. Session itself
+/// sorts its rows, so only this test sends them so.
+#[test]
+fn rows_that_change_places_change_nothing_else() {
+    for pointer in [false, true] {
+        OPENS.with(|o| o.borrow_mut().clear());
+        let mut session = Session::open(pointer);
+        let second = Bound {
+            generation: 2,
+            source: 2,
+        };
+        session.outputs(1, true, Some(second));
+        session.run();
+        assert_eq!(said(), ["r22 ready 1 1 1", "r22 ready 2 2 2"]);
+        let bars = |session: &Session| {
+            let of = |held: &Held| (held.id, held.source, held.sent.2);
+            session.held.iter().map(of).collect::<Vec<_>>()
+        };
+        let first = bars(&session);
+        // A click on one bar shows its next picture, and the other stays as it is.
+        let only = |session: &mut Session, event_id, output| {
+            let shown = session.scenes.len();
+            session.press(event_id, output, 1);
+            session.run();
+            assert_eq!(said(), [format!("r22 action {output} 1")]);
+            assert_eq!(session.new_scenes(shown), [(output, 1)]);
+        };
+        // The file comes while Session holds a picture of output 2.
+        session.stuck = Some(2);
+        session.press(1, 2, 1);
+        session.run();
+        assert_eq!(said(), ["r22 action 2 1"]);
+        session.rows_turn(2, 2);
+        only(&mut session, 2, 1);
+        session.stuck = None;
+        let offer = session.waiting.pop().unwrap();
+        session.copied(&offer);
+        session.run();
+        assert_eq!(session.new_scenes(2), [(1, 1), (2, 1)]);
+        only(&mut session, 3, 2);
+        only(&mut session, 4, 1);
+        session.press(5, 2, 2);
+        session.run();
+        session.press(6, 2, 0);
+        session.run();
+        let lines = ["r22 action 2 2", "r22 popout 2", "r22 dismiss 2"];
+        assert_eq!(said(), lines);
+        assert_eq!(session.new_scenes(6), [(2, 2), (2, 1)]);
+        session.rows_turn(3, 1);
+        only(&mut session, 7, 1);
+        only(&mut session, 8, 2);
+        assert_eq!(bars(&session), first);
+        // B, G, R and 255 of the tones 0 to 2, the popout and tone 3.
+        let tones = [
+            [0x20, 0x10, 0x40, 255],
+            [0x60, 0x20, 0xa0, 255],
+            [0xa0, 0x40, 0xe0, 255],
+            [0x20, 0x10, 0x40, 255],
+            [0xe0, 0xa0, 0xff, 255],
+        ];
+        assert_eq!(session.drawn, tones);
+        assert_eq!(session.answers.len(), 8);
+        let streams = OPENS.with(|o| o.borrow().iter().map(|open| open.2).collect::<Vec<_>>());
+        assert_eq!(streams, [1, 2]);
     }
 }
