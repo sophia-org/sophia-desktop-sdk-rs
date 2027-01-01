@@ -46,7 +46,15 @@ fn no_change(result: &Result<OwnedRingSlotFill, ShellClientError>) -> bool {
 impl Desk {
     /// Limits has three sources. The bars 21 and 22 on the sources 1 and 2, and a popout 23 of the first.
     fn new(popout: bool) -> Self {
-        let (mut connection, mut peer) = two_bindings();
+        Self::with(false, popout)
+    }
+
+    fn with(pointer: bool, popout: bool) -> Self {
+        let (mut connection, mut peer) = if pointer {
+            read_two_bindings(open_pointer())
+        } else {
+            two_bindings()
+        };
         peer.hold_pixel_offers = true;
         let (sources, files) = (0..3).map(|_| ExclusivePanel::for_tests().unwrap()).unzip();
         connection.give_pixel_sources(sources).unwrap();

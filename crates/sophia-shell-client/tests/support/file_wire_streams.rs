@@ -431,3 +431,6 @@ fn a_frame_event_that_answers_nothing_ends_the_connection() {
         fail(&mut desk.connection, &mut desk.peer);
     }
 }
+
+#[path = "file_wire_input.rs"]
+mod input;

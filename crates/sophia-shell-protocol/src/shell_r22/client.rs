@@ -148,6 +148,11 @@ impl Client {
             })
     }
 
+    /// The last allocation id that was granted.
+    pub fn highest_allocation(&self) -> u64 {
+        self.highest_allocation
+    }
+
     /// The allocations that are granted and not over.
     pub fn held(&self) -> &[Held] {
         &self.held

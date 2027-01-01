@@ -261,8 +261,8 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
 `ask_for_allocation` sends one request, and the result is delivered by
 `take_content`. A new bar, a popout or a change must be the next record to go. A
 release may wait in the queue. A refused submit owes no result. Each grant causes
-one more read of `SP2D`. Only this call and the four for frames below send
-anything. Those of older revisions are refused.
+one more read of `SP2D`. Only this call and those for frames and input below
+send anything. Those of older revisions are refused.
 
 `ExclusivePanel::inherit_sources` maps the sources of the launch from
 `SOPHIA_PIXEL_SOURCE_FDS`, all or none. `give_pixel_sources` takes as many as
@@ -296,8 +296,21 @@ accepted pictures. Each binding has its own frame stream, with its own credit.
 - A frame event must repeat every number of what it answers, or the connection
   ends. An event of one binding never changes another.
 
-Both SDKs replay the same 1610 stream steps. The client cannot offer
-`TARGET_POINTER` here. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
+Both SDKs replay the same 1610 stream steps and 1126 input steps.
+
+`panel_outputs` offers the base and `panel_outputs_pointer` adds `TARGET_POINTER`.
+`take_pointer` delivers every `Action` and pointer record of either profile.
+`answer_input` and `acknowledge_pointer` send the acks.
+
+- An input is judged when it arrives. It ends the connection if it names a
+  candidate that was never sent, an allocation that was never granted, or an
+  allocation on another output. Input that crosses the end of its bar is fine.
+- One pointer state serves all outputs. Hover ends on one output before it begins
+  on another.
+- The SDK picks the transactions of the acks. An ack may wait in the queue, and
+  new work waits for it. If Session refuses one, the connection ends.
+
+No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
 object records and 114 allocation records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records

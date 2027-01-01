@@ -750,6 +750,14 @@ impl FileWire {
                 _ => {}
             }
         }
+        #[cfg(all(
+            target_os = "linux",
+            target_arch = "x86_64",
+            feature = "experimental-output-bindings"
+        ))]
+        if let Event::Inbound(Inbound::Pointer(input)) = &event {
+            self.judge_input(input)?;
+        }
         #[cfg(feature = "experimental-panel-sheet")]
         if let Some(sheet) = &mut self.sheet {
             match &event {
@@ -797,7 +805,9 @@ impl FileWire {
                 target_arch = "x86_64",
                 feature = "experimental-target-pointer"
             ))]
-            if let Event::Inbound(Inbound::Pointer(input)) = &event {
+            if let Event::Inbound(Inbound::Pointer(input)) = &event
+                && !self.judges_input()
+            {
                 self.follow_pointer(input)?;
             }
             self.retained_event = Some((sequence, event));

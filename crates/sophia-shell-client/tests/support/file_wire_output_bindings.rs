@@ -457,7 +457,7 @@ fn an_offer_that_is_not_exact_or_cannot_be_kept_is_never_sent() {
         ),
         (
             ShellClientOptions {
-                required_capabilities: selection::BASE | selection::TARGET_POINTER,
+                required_capabilities: selection::BASE | 1 << 35,
                 ..offer
             },
             "bar",
@@ -925,8 +925,39 @@ fn a_file_that_the_caller_asked_for_ends_the_connection_too() {
 // ---- requests and results. The C SDK runs the same sequences. ----
 
 /// Both outputs have a Bound binding, 1 and 2, and `SP2D` is read.
+/// The shared Limits, or the same with every grant of `TARGET_POINTER`.
+fn shared_limits(pointer: bool) -> selection::Limits {
+    let mut limits = selection::Limits::decode(&shared("limits"), 0).unwrap();
+    if pointer {
+        let base = &mut limits.base;
+        (base.hover_granted, base.press_granted, base.drag_granted) = (true, true, true);
+        (base.drag_axis_steps, base.drag_max_rate_millihz) = (64, 1000);
+    }
+    limits
+}
+
+fn open_pointer() -> (ShellConnection, Peer) {
+    let profile = Profile {
+        capabilities: BARS.capabilities | selection::TARGET_POINTER,
+        ..BARS
+    };
+    let offer = ShellClientOptions::panel_outputs_pointer(WAIT);
+    let (connection, peer) = attach(profile, offer, |bytes| {
+        let header = object_header(ShellFileKind::Limits, EPOCH);
+        *bytes = shared_limits(true)
+            .encode(header, selection::TARGET_POINTER)
+            .unwrap();
+    });
+    (connection.unwrap(), peer)
+}
+
 fn two_bindings() -> (ShellConnection, Peer) {
-    let (mut connection, mut peer) = open_shared();
+    read_two_bindings(open_shared())
+}
+
+fn read_two_bindings(
+    (mut connection, mut peer): (ShellConnection, Peer),
+) -> (ShellConnection, Peer) {
     outputs_read(&mut connection, &mut peer);
     serve(&mut peer, NODE, 0x902, "bindings-2");
     announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x902);

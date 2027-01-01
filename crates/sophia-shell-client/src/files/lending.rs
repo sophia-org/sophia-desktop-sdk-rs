@@ -148,6 +148,10 @@ impl Lending {
         })
     }
 
+    pub(super) fn has_sources(&self) -> bool {
+        !self.sources.is_empty()
+    }
+
     fn take_end(&mut self) -> Option<EndedLoan> {
         let loans = &self.loans;
         let over = |ended: &mut EndedLoan| loans.loan(ended.source).is_none();

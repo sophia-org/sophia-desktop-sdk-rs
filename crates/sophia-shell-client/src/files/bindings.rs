@@ -13,8 +13,9 @@ use crate::{
 use sophia_9p_client::pipeline::Reply;
 use sophia_9p_records::{Fid, Tag};
 use sophia_shell_protocol::{
-    ContentLimits, ShellContentRecord,
+    ShellContentRecord,
     shell_files::{ShellFileKind, ShellFileNegotiated},
+    shell_r20,
     shell_r22::{
         OutputBindings, allocation,
         client::{Ask, Client, Ended, File, NotAsked, Pin, Want},
@@ -24,10 +25,13 @@ use sophia_shell_protocol::{
 };
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use super::pointer::PointerInput;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use sophia_shell_protocol::{
     TransactionId,
     shell_files::{ShellFileHeader, ShellFrameRecord},
-    shell_r22::discovery::TargetRole,
+    shell_r20::pointer::PointerState,
+    shell_r22::{discovery::TargetRole, input},
 };
 
 pub(super) use selection::REVISION;
@@ -78,7 +82,13 @@ pub(super) fn offered(options: &ShellClientOptions) -> bool {
 }
 
 pub(super) fn validate_offer(options: &ShellClientOptions, role: &str) -> Result<(), Error> {
-    if role != "bar" || *options != ShellClientOptions::panel_outputs(options.handshake_timeout) {
+    if role != "bar"
+        || ![
+            ShellClientOptions::panel_outputs(options.handshake_timeout),
+            ShellClientOptions::panel_outputs_pointer(options.handshake_timeout),
+        ]
+        .contains(options)
+    {
         return Err(Error::MissingCapability);
     }
     Ok(())
@@ -97,8 +107,12 @@ pub(super) fn validate_negotiated(
 }
 
 impl Bindings {
-    pub(super) fn new(limits: &[u8]) -> Result<(Self, ContentLimits), Error> {
-        let limits = selection::Limits::decode(limits, 0)?;
+    pub(super) fn new(
+        limits: &[u8],
+        capabilities: u64,
+    ) -> Result<(Self, shell_r20::Limits), Error> {
+        let extensions = capabilities & selection::TARGET_POINTER;
+        let limits = selection::Limits::decode(limits, extensions)?;
         // The pull profile numbers its one channel by the content grant.
         let channel = limits.base.base.grant.content_grant_epoch;
         let client = Client::new(&limits, channel).ok_or(Error::Protocol("bar sources"))?;
@@ -115,7 +129,7 @@ impl Bindings {
             due: false,
             pull: Pull::Closed,
         };
-        Ok((state, limits.base.base))
+        Ok((state, limits.base))
     }
 
     /// One whole `ObjectPublished` event, before anything else is done with it.
@@ -199,6 +213,20 @@ impl Bindings {
     pub(super) fn frame(&mut self, record: &ShellFrameRecord) -> Result<(), Error> {
         if !self.streams.event(&self.lending.loans, record) {
             return Err(Error::Protocol("frame event that answers nothing"));
+        }
+        Ok(())
+    }
+
+    /// One input, before the state of the pointer takes it.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn input(&self, state: &PointerState, input: &PointerInput) -> Result<(), Error> {
+        if !self.lending.has_sources() {
+            return Err(Error::Protocol("input before the pixel sources"));
+        }
+        let last = self.streams.last_candidate();
+        match input {
+            PointerInput::Event(event) => input::check_event(&self.client, last, state, event)?,
+            PointerInput::Action(_, action) => input::check_action(&self.client, last, action)?,
         }
         Ok(())
     }
@@ -353,17 +381,26 @@ impl FileWire {
 
 impl ShellClientOptions {
     /// Exact draft revision 22 offer for a protected bar on several outputs,
-    /// with no optional extension. Use [`ShellConnection::from_attached`]:
+    /// with no optional extension. It still gets `Action`. Use [`ShellConnection::from_attached`]:
     /// [`Connecting`](crate::Connecting) refuses it. The connection reads
     /// snapshots, lends pictures and shows them. It takes only the submissions
     /// that are made for it: [`ShellConnection::ask_for_allocation`],
-    /// `open_stream`, `close_stream`, `commit_scene` and `retire_picture`.
+    /// `open_stream`, `close_stream`, `commit_scene`, `retire_picture`,
+    /// `answer_input` and `acknowledge_pointer`.
     pub const fn panel_outputs(handshake_timeout: std::time::Duration) -> Self {
         Self {
             minimum_revision: REVISION,
             maximum_revision: REVISION,
             required_capabilities: selection::BASE,
             handshake_timeout,
+        }
+    }
+
+    /// As [`Self::panel_outputs`], with hover, press, steps and drag by target.
+    pub const fn panel_outputs_pointer(handshake_timeout: std::time::Duration) -> Self {
+        Self {
+            required_capabilities: selection::BASE | selection::TARGET_POINTER,
+            ..Self::panel_outputs(handshake_timeout)
         }
     }
 }
@@ -482,6 +519,60 @@ impl ShellConnection {
                 .streams
                 .retire(header, &bindings.lending.loans, resource_id)
         })
+    }
+
+    /// Answers an `Action` that `take_pointer` gave: 1 consumed, 2 stale. None if
+    /// it is not held, because it was answered or cancelled. Then nothing is
+    /// sent. The answer may wait in the queue, and goes in its order.
+    ///
+    /// # Errors
+    /// A closed connection, a full queue or another disposition. The action is
+    /// then still held. A submit that Session refuses ends the connection.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn answer_input(
+        &mut self,
+        event_id: u64,
+        disposition: u16,
+    ) -> Result<Option<Ticket>, Error> {
+        if !(1..=2).contains(&disposition) {
+            return Err(Error::InvalidArgument("disposition"));
+        }
+        self.submit_input(|wire, transaction| {
+            wire.encode_pointer_answer(transaction, event_id, disposition)
+        })
+    }
+
+    /// Acknowledges every pointer record of one kind that was received. Call it
+    /// until it gives none. It may wait in the queue.
+    ///
+    /// # Errors
+    /// A closed connection or a full queue. The ack is then still owed.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn acknowledge_pointer(&mut self) -> Result<Option<Ticket>, Error> {
+        self.submit_input(super::FileWire::encode_pointer_ack)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn submit_input(
+        &mut self,
+        encode: impl FnOnce(&mut super::FileWire, TransactionId) -> Result<Vec<Vec<u8>>, Error>,
+    ) -> Result<Option<Ticket>, Error> {
+        let wire = &mut self.wire;
+        wire.io_interest()?;
+        let bindings = wire.bindings.as_ref().ok_or(Error::UnsupportedOnWire)?;
+        let transaction = bindings
+            .streams
+            .next_transaction()
+            .ok_or(Error::QueueSaturated)?;
+        let units = encode(wire, transaction)?;
+        if units.is_empty() {
+            return Ok(None);
+        }
+        let ticket = self.admit_units(units, true)?.first;
+        if let Some(bindings) = &mut self.wire.bindings {
+            bindings.streams.transaction_sent(transaction);
+        }
+        Ok(Some(ticket))
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

@@ -1,15 +1,20 @@
-//! The table of frame streams that the C SDK runs as well. Its bytes come from the
-//! layouts and its states from a model that is neither SDK.
+//! The tables of frame streams and of input that the C SDK runs as well. Their
+//! bytes come from the layouts and their states from a model that is neither SDK.
 use super::*;
+use crate::files::pointer::{PointerInput, answer, decode_input};
+use sophia_shell_protocol::shell_r20::pointer::PointerState;
 use sophia_shell_protocol::shell_r22::{
     allocation,
     client::{Ask, File, Pin, Want},
+    input,
     loans::{Progress, Written},
 };
 use sophia_shell_protocol::*;
 
 const TABLE: &str =
     include_str!("../../../sophia-shell-protocol/tests/fixtures/shell_r22_streams.tsv");
+const INPUT: &str =
+    include_str!("../../../sophia-shell-protocol/tests/fixtures/shell_r22_input.tsv");
 const GRANT: ContentGrant = ContentGrant {
     connection_epoch: 41,
     content_grant_epoch: 42,
@@ -19,6 +24,8 @@ struct Trial {
     client: Client,
     loans: Loans,
     streams: Streams,
+    pointer: PointerState,
+    limits: shell_r20::Limits,
     sequence: u64,
     ended: bool,
 }
@@ -62,13 +69,17 @@ impl Trial {
         base.max_candidate_surfaces = n[1] as _;
         base.max_candidate_placements = 32;
         base.max_candidate_targets = n[2] as _;
+        let granted = |at| n.get(at) == Some(&1);
+        if let Some(most) = n.get(6) {
+            base.max_pending_actions = *most as _;
+        }
         let limits = Limits {
             base: shell_r20::Limits {
                 base,
-                hover_granted: false,
-                press_granted: false,
-                drag_granted: false,
-                drag_axis_steps: 0,
+                hover_granted: granted(3),
+                press_granted: granted(4),
+                drag_granted: granted(5),
+                drag_axis_steps: if granted(5) { 64 } else { 0 },
                 drag_max_rate_millihz: 0,
                 max_overlays: 0,
                 max_overlay_extent_px: 0,
@@ -81,6 +92,8 @@ impl Trial {
             client: Client::new(&limits, 42).unwrap(),
             loans: Loans::new(&limits, 42).unwrap(),
             streams: Streams::new(&limits),
+            pointer: PointerState::new(&limits.base),
+            limits: limits.base,
             sequence: 0,
             ended: false,
         }
@@ -151,6 +164,27 @@ impl Trial {
         };
         let head = header(ShellFileKind::FrameCommit);
         self.streams.commit(head, &self.client, &self.loans, &scene)
+    }
+
+    /// An `ActionAck`, or a `PointerAck` without arguments.
+    fn acknowledge(&mut self, n: &[i64]) -> Result<Vec<u8>, NotAsked> {
+        let transaction = self.streams.next_transaction().unwrap();
+        let sent = if let [event, disposition] = *n {
+            if !(1..=2).contains(&disposition) {
+                return Err(NotAsked::Malformed(ShellFilePayloadError::Value));
+            }
+            let held = self.pointer.answer(event as u64).ok_or(NOT_NOW)?;
+            let record = ShellFileTransactionRecord {
+                transaction,
+                record: answer(held, disposition as u16),
+            };
+            encode_shell_file_transaction(header(ShellFileKind::ActionAck), &record).unwrap()
+        } else {
+            let ack = self.pointer.ack(transaction, 1).ok_or(NOT_NOW)?;
+            ack.encode().unwrap()
+        };
+        self.streams.transaction_sent(transaction);
+        Ok(sent)
     }
 
     fn loan(&mut self, event: &[u8]) -> Progress {
@@ -272,6 +306,21 @@ impl Trial {
                     .not_taken(kind, TransactionId::from_raw(n[1] as u64));
                 true
             }
+            "input" => {
+                let last = self.streams.last_candidate();
+                let known = match decode_input(&self.limits, data) {
+                    Ok(PointerInput::Event(event)) => {
+                        input::check_event(&self.client, last, &self.pointer, &event)
+                            .and_then(|()| self.pointer.event(&event))
+                    }
+                    Ok(PointerInput::Action(_, action)) => {
+                        input::check_action(&self.client, last, &action)
+                            .and_then(|()| self.pointer.action(&action).map(|_| ()))
+                    }
+                    Err(_) => return false,
+                };
+                known.is_ok() && data[8..16] == 41_u64.to_le_bytes()
+            }
             "event" => decode_shell_frame_record(
                 data,
                 ShellFileClass::Event,
@@ -316,15 +365,25 @@ impl Trial {
         let s = &self.streams;
         let numbers = (s.stream, s.candidate, s.transaction);
         format!(
-            "{numbers:?} {:?} {:?} {:?}",
-            s.outputs, s.retiring, self.loans
+            "{numbers:?} {:?} {:?} {:?} {:?}",
+            s.outputs, s.retiring, self.loans, self.pointer
         )
     }
 }
 
 #[test]
 fn every_binding_goes_through_the_shared_steps_as_listed() {
-    let lines: Vec<_> = TABLE
+    assert_eq!(play(TABLE), (73, 1610));
+}
+
+#[test]
+fn input_goes_through_the_shared_steps_as_listed() {
+    assert_eq!(play(INPUT), (45, 1126));
+}
+
+/// Gives the number of cases and steps.
+fn play(table: &str) -> (usize, usize) {
+    let lines: Vec<_> = table
         .lines()
         .filter(|line| !line.starts_with('#'))
         .collect();
@@ -349,7 +408,7 @@ fn every_binding_goes_through_the_shared_steps_as_listed() {
                 trial.returned(resource(args));
                 "ok".into()
             }
-            "ask" | "open" | "close" | "commit" | "retire" => {
+            "ask" | "open" | "close" | "commit" | "retire" | "answer" | "ack" => {
                 let sent = match action {
                     "ask" => trial.ask(&n),
                     "open" => {
@@ -361,6 +420,7 @@ fn every_binding_goes_through_the_shared_steps_as_listed() {
                         trial.streams.close(head, n[0] as u64)
                     }
                     "commit" => trial.commit(&n),
+                    "answer" | "ack" => trial.acknowledge(&n),
                     _ => {
                         let head = header(ShellFileKind::ResourceRetire);
                         trial.streams.retire(head, &trial.loans, n[0] as u64)
@@ -399,5 +459,5 @@ fn every_binding_goes_through_the_shared_steps_as_listed() {
             "{at}"
         );
     }
-    assert_eq!((cases, lines.len()), (73, 1610));
+    (cases, lines.len())
 }

@@ -134,6 +134,19 @@ impl Streams {
             .any(|(_, retired)| *retired == resource)
     }
 
+    pub(super) fn last_candidate(&self) -> u64 {
+        self.candidate
+    }
+
+    /// For a record that this does not make itself.
+    pub(super) fn next_transaction(&self) -> Option<TransactionId> {
+        self.transaction.checked_add(1).map(TransactionId::from_raw)
+    }
+
+    pub(super) fn transaction_sent(&mut self, transaction: TransactionId) {
+        self.transaction = transaction.raw();
+    }
+
     /// The next number of a series, with its use noted.
     fn next(series: &mut u64) -> Result<u64, NotAsked> {
         *series = series.checked_add(1).ok_or(NOT_NOW)?;

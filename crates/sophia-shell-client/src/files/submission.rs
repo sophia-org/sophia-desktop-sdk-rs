@@ -593,7 +593,16 @@ impl FileWire {
                         self.forget(fid)?;
                         self.transaction_fid = None;
                         self.backoff = RETRY_FIRST;
+                        // Then nothing says what Session still holds.
+                        #[cfg(feature = "experimental-output-bindings")]
+                        let lost = self.bindings.is_some()
+                            && matches!(&self.current, Some(Current::Submission { bytes, .. })
+                                if [265_u16, 283].iter().any(|kind| bytes[6..8] == kind.to_le_bytes()));
                         self.settle_current(Custody::Refused(errno));
+                        #[cfg(feature = "experimental-output-bindings")]
+                        if lost {
+                            return Err(ShellClientError::Protocol("an input answer was refused"));
+                        }
                         return Ok(true);
                     }
                     _ => return Err(ShellClientError::Protocol("unexpected submit reply")),
