@@ -1,5 +1,5 @@
 //! Draft shell revision 22 (`spec/sophia-shell-r22.md`): selection, Limits,
-//! the allocation records, pull discovery and its matching, and the
+//! the allocation and frame records, pull discovery and its matching, and the
 //! `OutputBindings` object, kind 9. The general envelope codec does not know
 //! this object, so its envelope is read and written here.
 use crate::byte_cursor::Cursor;
@@ -11,6 +11,7 @@ use std::ops::RangeInclusive;
 
 pub mod allocation;
 pub mod discovery;
+pub mod frame;
 pub mod matching;
 pub mod selection;
 
