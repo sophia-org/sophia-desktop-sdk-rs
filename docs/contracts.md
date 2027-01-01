@@ -167,7 +167,7 @@ offer shell revision 21 or issue admin version 2 commands.
 ## Shell revision 22, selection, Limits and reading the bindings
 
 The [revision 22 draft](../spec/sophia-shell-r22.md) lets one bar connection
-serve several outputs. This SDK implements two parts of it, as hidden codecs
+serve several outputs. This SDK implements three parts of it, as hidden codecs
 behind the `experimental-shell-r22` feature of `sophia-shell-protocol`, which is
 off by default and turns on the revision 20 codecs:
 
@@ -176,6 +176,10 @@ off by default and turns on the revision 20 codecs:
   cannot be offered, and their fields in Limits must be 0. `max_bar_sources` is
   1 to 3, as on the wire, and `max_panels_per_output` is exactly 1.
 - The whole `OutputBindings` file, object kind 9.
+- `AllocationRequest` and `AllocationResult` with their binding generation, 176
+  and 208 bytes with the envelope. A zero generation is refused. One never
+  issued still decodes, because Session judges it. Role 4 and a nonzero
+  `opening_event_id` are refused, since neither extension can be offered.
 
 The C SDK runs the same two tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.
@@ -196,9 +200,10 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
   file is never opened.
 
 The connection is read-only: every submission fails with `UnsupportedOnWire`.
-The client cannot offer `TARGET_POINTER` here. Allocation, streams and discovery
-at revision 22 have no code. No Sophia host offers the revision, so the only
-tests use a scripted host. Both SDKs replay the same 27 records.
+The client cannot offer `TARGET_POINTER` here. It cannot send an
+allocation request yet. Streams and discovery at revision 22 have no code. No Sophia host offers the revision, so the only
+tests use a scripted host. Both SDKs replay the same 27
+object records and 114 allocation records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records
 
