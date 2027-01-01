@@ -139,6 +139,9 @@ struct Bar {
     /// Clicks that are answered and not painted yet.
     clicks: u32,
     flight: Option<Change>,
+    /// Offers that Session cancelled since the last accepted picture. From two on
+    /// each click allows one more.
+    cancelled: u32,
     /// Of the last scene that was presented, or 0.
     epoch: u64,
 }
@@ -351,9 +354,15 @@ impl Bars {
             bar.surface.stage = match end {
                 // Session ends the allocation. That news can come after this.
                 LoanEnd::Stale => Stage::Gone,
+                // Session had no room. The same picture is still wanted.
+                LoanEnd::Cancelled => Stage::Want,
                 _ => Stage::Ready,
             };
-            if !accepted && end != LoanEnd::Stale {
+            bar.cancelled = match end {
+                LoanEnd::Cancelled => bar.cancelled + 1,
+                _ => 0,
+            };
+            if end == LoanEnd::Refused {
                 let text = format!("the picture of a bar was not taken: {end:?}");
                 self.trouble.push((bar.binding, text));
             }
@@ -519,6 +528,8 @@ impl Bars {
                 (self.say)(&format!("r22 action {output} {target}"));
                 if target == 1 {
                     bar.clicks += 1;
+                    // One more attempt for the picture that is owed.
+                    bar.cancelled = bar.cancelled.min(1);
                 } else if self.popout.as_ref().is_none_or(|popout| popout.closing) {
                     self.wish = Some(bar.binding);
                 }
@@ -574,6 +585,7 @@ impl Bars {
                     repaints: 0,
                     clicks: 0,
                     flight: None,
+                    cancelled: 0,
                     epoch: 0,
                 });
             }
@@ -589,9 +601,18 @@ impl Bars {
                 bar.repaints += 1;
                 bar.surface.stage = Stage::Want;
             }
-            let repaints = Some(bar.repaints);
-            bar.surface
-                .lend(&mut self.connection, bar.source, repaints)?;
+            // One more offer, once nothing announced is unread: the binding may
+            // be over. After that only a click on this bar starts another.
+            let again = match bar.cancelled {
+                0 => true,
+                1 => self.connection.pixel_targets().is_some(),
+                _ => false,
+            };
+            if again {
+                let repaints = Some(bar.repaints);
+                bar.surface
+                    .lend(&mut self.connection, bar.source, repaints)?;
+            }
             let on = |popout: &&Popout| popout.binding == bar.binding;
             let popout = self.popout.as_ref().filter(on);
             let change = match popout.map(|popout| (popout.surface.stage, popout.closing)) {

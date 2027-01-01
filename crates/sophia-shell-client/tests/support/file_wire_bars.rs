@@ -44,6 +44,8 @@ struct Session {
     mute: bool,
     /// Popouts that are asked for wait here while this is set.
     late: Option<Vec<Sent>>,
+    /// The first colour of each picture that was offered from source 2.
+    drawn: Vec<[u8; 4]>,
 }
 
 impl Session {
@@ -86,6 +88,7 @@ impl Session {
             asked: vec![],
             mute: false,
             late: None,
+            drawn: vec![],
         }
     }
 
@@ -179,6 +182,11 @@ impl Session {
                 && let Some(held) = self.peer.pixel_offers.pop_front()
             {
                 let offer = Offer::decode(&held.data).unwrap();
+                if self.source(&offer) == 2 {
+                    let mut pixel = [0; 4];
+                    self.files[1].read_exact_at(&mut pixel, 0).unwrap();
+                    self.drawn.push(pixel);
+                }
                 self.peer.answer_write(held.tag, 128);
                 self.pixel(b"SP1Q", &offer, 0);
                 if self.stuck == Some(self.source(&offer)) {
@@ -744,4 +752,113 @@ fn late_work_for_a_lost_output_does_no_harm() {
         });
         assert_eq!(said(), lines.concat(), "{case}");
     }
+}
+
+/// Session has no room for a picture of output 2. Output 1 goes on, and the
+/// repaint is offered once more, and then not before the next click.
+#[test]
+fn a_cancelled_picture_is_offered_again_without_a_loop() {
+    let bound = |generation| {
+        Some(Bound {
+            generation,
+            source: 2,
+        })
+    };
+    let retiring = |generation| {
+        Some(BindingState::Retiring {
+            generation,
+            source: 2,
+        })
+    };
+    // B, G, R and 255, from the palette of source 2.
+    const TONES: [[u8; 4]; 4] = [
+        [0x20, 0x10, 0x40, 255],
+        [0x60, 0x20, 0xa0, 255],
+        [0xa0, 0x40, 0xe0, 255],
+        [0xe0, 0xa0, 0xff, 255],
+    ];
+    let name = |offer: &Offer| (offer.resource.id, offer.resource.generation);
+    let mut session = Session::open(false);
+    session.outputs(1, true, bound(2));
+    session.run();
+    session.stuck = Some(2);
+    let click = |session: &mut Session, event_id, output| {
+        session.press(event_id, output, 1);
+        session.run();
+    };
+    let cancel = |session: &mut Session| {
+        let offer = session.waiting.pop().unwrap();
+        session.returned(&offer, false);
+        session.run();
+        offer
+    };
+    let drawn = |session: &mut Session, tones: &[usize]| {
+        let wanted: Vec<_> = tones.iter().map(|tone| TONES[*tone]).collect();
+        assert_eq!(std::mem::take(&mut session.drawn), wanted);
+    };
+    drawn(&mut session, &[0]);
+
+    click(&mut session, 1, 2);
+    click(&mut session, 2, 1);
+    assert_eq!(session.new_scenes(2), [(1, 1)]);
+    let first = cancel(&mut session);
+    drawn(&mut session, &[1, 1]);
+    assert_eq!(session.new_scenes(3), []);
+    let again = session.waiting.pop().unwrap();
+    assert!(again.number > first.number);
+    assert_eq!(name(&again), (name(&first).0, name(&first).1 + 1));
+    session.copied(&again);
+    session.run();
+    assert_eq!(session.new_scenes(3), [(2, 1)]);
+
+    // Cancelled twice. The repaint stays owed.
+    click(&mut session, 3, 2);
+    cancel(&mut session);
+    cancel(&mut session);
+    click(&mut session, 4, 1);
+    assert_eq!(session.new_scenes(4), [(1, 1)]);
+    assert!(session.waiting.is_empty());
+    drawn(&mut session, &[2, 2]);
+    // Each click is one attempt, and no repaint is lost.
+    click(&mut session, 5, 2);
+    cancel(&mut session);
+    drawn(&mut session, &[2]);
+    assert!(session.waiting.is_empty());
+    session.stuck = None;
+    click(&mut session, 6, 2);
+    drawn(&mut session, &[2, 3, 0]);
+    assert_eq!(session.new_scenes(5), [(2, 1); 3]);
+
+    // The removal follows the cancellation at once. Then the client tries again
+    // before it can know of the removal.
+    for (late, old, facts) in [(false, 2, 2), (true, 3, 5)] {
+        session.stuck = Some(2);
+        click(&mut session, old * 10, 2);
+        drawn(&mut session, if late { &[0, 1] } else { &[1] });
+        let offer = session.waiting.pop().unwrap();
+        session.returned(&offer, false);
+        if late {
+            session.mute = true;
+            session.run();
+            let offer = session.peer.pixel_offers.pop_front().unwrap();
+            session.peer.answer_error(offer.tag, 116);
+            session.mute = false;
+            session.run();
+        }
+        session.outputs(facts, false, retiring(old));
+        session.settle(7);
+        session.run();
+        session.outputs(facts + 1, false, None);
+        session.run();
+        drawn(&mut session, &[]);
+        assert!(session.peer.pixel_offers.is_empty());
+        session.stuck = None;
+        said();
+        session.outputs(facts + 2, true, bound(old + 1));
+        session.run();
+        assert_eq!(said(), [format!("r22 ready 2 {} 2", old + 1)]);
+        click(&mut session, old * 10 + 1, 1);
+        assert_eq!(said(), ["r22 action 1 1"]);
+    }
+    drawn(&mut session, &[0]);
 }
