@@ -1,7 +1,6 @@
 //! Draft shell revision 22 (`spec/sophia-shell-r22.md`): selection, Limits and
-//! the `OutputBindings` object, kind 9. No client offers the revision.
-//! [`ShellFileKind`](crate::shell_files::ShellFileKind) does not know kind 9, so
-//! the envelope of that object is read and written here.
+//! the `OutputBindings` object, kind 9. The general envelope codec does not
+//! know this object, so its envelope is read and written here.
 use crate::byte_cursor::Cursor;
 use crate::shell_files::{
     SHELL_FILE_API_VERSION, SHELL_FILE_HEADER_BYTES, ShellFileCodecError, ShellFilePayloadError,

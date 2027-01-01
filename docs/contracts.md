@@ -164,7 +164,7 @@ describes requests for a named opening. Their layouts and golden tables
 are included for review. This SDK implements neither draft. It does not
 offer shell revision 21 or issue admin version 2 commands.
 
-## Shell revision 22, selection, Limits and the bindings object only
+## Shell revision 22, selection, Limits and reading the bindings
 
 The [revision 22 draft](../spec/sophia-shell-r22.md) lets one bar connection
 serve several outputs. This SDK implements two parts of it, as hidden codecs
@@ -180,10 +180,25 @@ off by default and turns on the revision 20 codecs:
 The C SDK runs the same two tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.
 
-No client offers revision 22. Kind 9 is not a `ShellFileKind`, and no decoder
-accepts an announcement of it. The codec does not check a publication against
-`Outputs` or against the one before it. Allocation, streams and discovery at
-revision 22 have no code.
+The `experimental-output-bindings` feature of `sophia-shell-client`, also off by
+default, can negotiate the base and read `output-bindings`. Offer exactly
+`ShellClientOptions::panel_outputs` on a blocking attach, then call
+`take_output_bindings`:
+
+- Each announced qid is read again, even when `facts_generation` is unchanged.
+  The old fid is closed before the next open.
+- A wrong epoch, grant, generation or source ends the connection. So does a
+  new publication whose `bindings_revision` does not rise, or whose facts go
+  back. Revisions may skip, because a superseded publication is not read.
+- `Outputs` and the bindings arrive separately. Compare `facts_generation`
+  before using them together.
+- At every other revision, an announcement of kind 9 ends the connection and the
+  file is never opened.
+
+The connection is read-only: every submission fails with `UnsupportedOnWire`.
+The client cannot offer `TARGET_POINTER` here. Allocation, streams and discovery
+at revision 22 have no code. No Sophia host offers the revision, so the only
+tests use a scripted host. Both SDKs replay the same 26 records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records
 

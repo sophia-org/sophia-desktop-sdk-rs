@@ -350,6 +350,10 @@ impl FileWire {
         ) {
             return self.require_descriptor_kind(feed).is_ok();
         }
+        #[cfg(feature = "experimental-output-bindings")]
+        if feed == ShellFileKind::OutputBindings {
+            return self.bindings.is_some();
+        }
         let needed = match feed {
             ShellFileKind::Outputs => SOPHIA_SHELL_CAPABILITY_CONTENT_SURFACE,
             // Descriptor and launcher catalogs omit the r8 identity extension.
@@ -394,6 +398,15 @@ impl FileWire {
         }
     }
 
+    /// The revision whose snapshot kinds this connection may be told of.
+    fn object_revision(&self) -> u16 {
+        #[cfg(feature = "experimental-output-bindings")]
+        if self.bindings.is_some() {
+            return super::bindings::REVISION;
+        }
+        self.metadata_revision()
+    }
+
     /// Whether a later same-feed announcement is already buffered.
     fn superseded(&self, feed: ShellFileKind) -> bool {
         let mut rest = &self.event_buf[..];
@@ -402,7 +415,7 @@ impl FileWire {
             if let Ok(parsed) = decode_shell_file_record(record, ShellFileClass::Event)
                 && parsed.header.kind == ShellFileKind::ObjectPublished
                 && let Ok(published) =
-                    decode_shell_file_object_published_at_revision(record, self.metadata_revision())
+                    decode_shell_file_object_published_at_revision(record, self.object_revision())
                 && published.object == feed
             {
                 return true;
@@ -552,6 +565,8 @@ impl FileWire {
         let revision = self.metadata_revision();
         let header =
             decode_shell_file_record_at_revision(record, ShellFileClass::Event, revision)?.header;
+        #[cfg(feature = "experimental-output-bindings")]
+        self.check_bindings_event(header.kind)?;
         if matches!(
             header.kind,
             ShellFileKind::FrameStreamOpened
@@ -604,7 +619,8 @@ impl FileWire {
                 Event::Submitted(value.submission_id, value.candidate_kind as u16)
             }
             ShellFileKind::ObjectPublished => {
-                let published = decode_shell_file_object_published_at_revision(record, revision)?;
+                let published =
+                    decode_shell_file_object_published_at_revision(record, self.object_revision())?;
                 let index = feed_index(published.object)
                     .filter(|_| self.feed_disclosed(published.object))
                     .ok_or(ShellClientError::Protocol("announced object kind"))?;
@@ -693,6 +709,10 @@ impl FileWire {
         if super::pull::selected(self.capabilities)
             && self.ack_ready.checked_add(1) != Some(sequence)
         {
+            return Err(ShellClientError::Protocol("panel journal gap"));
+        }
+        #[cfg(feature = "experimental-output-bindings")]
+        if self.bindings.is_some() && self.ack_ready.checked_add(1) != Some(sequence) {
             return Err(ShellClientError::Protocol("panel journal gap"));
         }
         if sequence <= self.ack_ready {
@@ -903,6 +923,8 @@ impl FileWire {
             ShellFileKind::Descriptors => b"descriptors",
             ShellFileKind::Tabs => b"tabs",
             ShellFileKind::Shortcuts => b"shortcuts",
+            #[cfg(feature = "experimental-output-bindings")]
+            ShellFileKind::OutputBindings => b"output-bindings",
             _ => return Err(ShellClientError::Protocol("announced object kind")),
         };
         fetch.buf.clear();
@@ -1115,18 +1137,29 @@ impl FileWire {
                     Inbound::Content(_, ShellContentRecord::OutputFacts(_))
                 )
             }),
+            #[cfg(feature = "experimental-output-bindings")]
+            ShellFileKind::OutputBindings => {
+                inbox.retain(|queued| !matches!(queued, Inbound::OutputBindings(_)))
+            }
             kind => inbox.retain(|queued| !matches!(queued, Inbound::Descriptor(value) if shell_file_descriptor_kind(&value.record) == kind)),
         }
-        let header = decode_shell_file_record_at_revision(
-            &fetch.buf,
-            ShellFileClass::Object,
-            self.metadata_revision(),
-        )?
-        .header;
-        if header.kind != fetch.feed || header.connection_epoch != self.epoch {
-            return Err(ShellClientError::Protocol(
-                "snapshot object from another feed or connection epoch",
-            ));
+        // The draft object checks its own envelope against the grant.
+        #[cfg(feature = "experimental-output-bindings")]
+        let own_envelope = fetch.feed == ShellFileKind::OutputBindings;
+        #[cfg(not(feature = "experimental-output-bindings"))]
+        let own_envelope = false;
+        if !own_envelope {
+            let header = decode_shell_file_record_at_revision(
+                &fetch.buf,
+                ShellFileClass::Object,
+                self.metadata_revision(),
+            )?
+            .header;
+            if header.kind != fetch.feed || header.connection_epoch != self.epoch {
+                return Err(ShellClientError::Protocol(
+                    "snapshot object from another feed or connection epoch",
+                ));
+            }
         }
         let (generation, item) = match fetch.feed {
             ShellFileKind::Outputs => {
@@ -1173,6 +1206,15 @@ impl FileWire {
                     value.snapshot.generation,
                     Inbound::Indicators(value.transaction, value.snapshot),
                 )
+            }
+            #[cfg(feature = "experimental-output-bindings")]
+            ShellFileKind::OutputBindings => {
+                let bindings = self
+                    .bindings
+                    .as_mut()
+                    .ok_or(ShellClientError::MissingCapability)?;
+                let value = bindings.read(&fetch.buf, fetch.qid)?;
+                (value.facts_generation, Inbound::OutputBindings(value))
             }
             // The encoded cap and row limit already bound the decoded size.
             ShellFileKind::FocusedLabels => {

@@ -229,3 +229,44 @@ fn the_table_shared_with_the_c_sdk_agrees() {
     }
     assert_eq!((accepted, refused), (12, 44));
 }
+
+/// Each shared announcement at the revision of its session. What needs the
+/// connection (its epoch) is checked by the client's tests.
+#[test]
+fn only_revision_22_can_announce_kind_nine() {
+    use sophia_shell_protocol::shell_files::{
+        ShellFileKind, decode_shell_file_object_published_at_revision as decode,
+        encode_shell_file_object_published_body_at_revision as encode,
+    };
+    let mut seen = 0;
+    for line in include_str!("fixtures/shell_r22_objects.tsv").lines() {
+        let cells: Vec<_> = line.split('\t').collect();
+        let [name, _, "announce", session, result, hex] = cells[..] else {
+            continue;
+        };
+        if name == "say-wrong-epoch" {
+            continue;
+        }
+        seen += 1;
+        let bytes: Vec<u8> = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect();
+        let revision = match session {
+            "bar-22" => 22,
+            "bar-20" => 20,
+            _ => 19,
+        };
+        let read = decode(&bytes, revision);
+        assert_eq!(read.is_ok(), result == "accept", "{name}");
+        if let Ok(value) = read {
+            assert_eq!(encode(value, 22).unwrap(), bytes[32..], "{name}");
+            let bindings = value.object == ShellFileKind::OutputBindings;
+            for older in 1..22 {
+                assert_eq!(decode(&bytes, older).is_err(), bindings, "{name} {older}");
+                assert_eq!(encode(value, older).is_err(), bindings, "{name} {older}");
+            }
+        }
+    }
+    assert_eq!(seen, 13);
+}
