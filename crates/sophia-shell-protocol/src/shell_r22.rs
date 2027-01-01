@@ -1,6 +1,7 @@
 //! Draft shell revision 22 (`spec/sophia-shell-r22.md`): selection, Limits,
-//! the allocation records and the `OutputBindings` object, kind 9. The general envelope codec does not
-//! know this object, so its envelope is read and written here.
+//! the allocation records, pull discovery and the `OutputBindings` object, kind
+//! 9. The general envelope codec does not know this object, so its envelope is
+//! read and written here.
 use crate::byte_cursor::Cursor;
 use crate::shell_files::{
     SHELL_FILE_API_VERSION, SHELL_FILE_HEADER_BYTES, ShellFileCodecError, ShellFilePayloadError,
@@ -9,6 +10,7 @@ use crate::{ContentGrant, ContentOutputId, TransactionId};
 use std::ops::RangeInclusive;
 
 pub mod allocation;
+pub mod discovery;
 pub mod selection;
 
 pub const OUTPUT_BINDINGS: u16 = 9;
