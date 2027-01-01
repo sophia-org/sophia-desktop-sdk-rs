@@ -190,6 +190,23 @@ loan starts only from an accepted record. Judge it again after each change of
 what the client knows. The draft does not say what follows a refusal. Both SDKs
 run the same 106 records.
 
+`client::Client` is trial policy on top of it, for one connection. It takes the
+bytes of announcements, both files, `AllocationResult` and `SP2D`, and judges
+them together:
+
+- A malformed or foreign input, a publication that goes back, or a contradiction
+  ends the connection for good. Both files under the same facts must name the
+  same outputs, apart from Retiring rows. `Outputs` with the same facts may
+  change its row order and its transaction, and nothing else.
+- Files of different facts are a race. The client reads again, without a time
+  limit. Until both files are fresh and agree, it asks for no new allocation and
+  changes none. Held rows can still be offered, and releases and loans go on.
+- After the end a source with an open loan stays taken. `Client` does not know
+  the loans, so the caller has to keep to that.
+
+It opens and sends nothing, and no connection uses it. Both SDKs run the same
+123 joined rows and the same 88 cases of real bytes.
+
 The C SDK runs the same two selection and bindings tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.
 

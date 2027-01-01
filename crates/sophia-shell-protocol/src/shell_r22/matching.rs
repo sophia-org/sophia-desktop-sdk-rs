@@ -100,7 +100,7 @@ pub fn match_discovery(
     })
 }
 
-fn pair(outputs: &ContentOutputFacts, bindings: &OutputBindings) -> Pair {
+pub(super) fn pair(outputs: &ContentOutputFacts, bindings: &OutputBindings) -> Pair {
     if outputs.facts_generation != bindings.facts_generation {
         return Pair::Differs;
     }

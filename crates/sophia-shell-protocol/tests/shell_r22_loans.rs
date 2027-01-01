@@ -431,3 +431,43 @@ fn the_limits_give_one_to_three_sources_and_enough_ids() {
     );
     assert_eq!((one.loan(0), one.loan(2)), (None, None));
 }
+
+/// The sources that stay taken when the connection ends.
+#[test]
+fn a_source_is_taken_from_its_offer_to_its_release() {
+    let mut seen = 0;
+    for cells in lines(include_str!("fixtures/shell_r22_joined.tsv")) {
+        let ["close", name, steps, listed] = cells[..] else {
+            continue;
+        };
+        seen += 1;
+        let (mut trial, mut sequence) = (loans(2, 64, 64).unwrap(), 0);
+        for step in steps.split(' ') {
+            let (action, args) = match step {
+                "-" => continue,
+                "offer" => {
+                    let args = "1 bar held 11 21.1 5.7 64x2 101.1";
+                    let args: Vec<_> = args.split(' ').collect();
+                    assert_eq!(start(&mut trial, &args), "1", "{name}");
+                    continue;
+                }
+                "written" | "refused" => {
+                    let taken = step == "written";
+                    let answer = [Written::Refused, Written::Taken][usize::from(taken)];
+                    trial.written(1, answer).unwrap();
+                    continue;
+                }
+                "request" => ("request", "1 101.1 0,0,64,2 512"),
+                "accept" => ("status", "1 101.1 2/0 512"),
+                "release" => ("release", "1 101.1 0"),
+                _ => panic!("{step}"),
+            };
+            sequence += 1;
+            let args: Vec<_> = args.split(' ').collect();
+            let event = event(action, &args, sequence);
+            trial.event(&event, sequence).unwrap();
+        }
+        assert_eq!(trial.loan(1).is_some(), listed == "taken", "{name}");
+    }
+    assert_eq!(seen, 8);
+}

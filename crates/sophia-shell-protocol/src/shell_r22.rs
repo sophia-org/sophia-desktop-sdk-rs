@@ -10,6 +10,7 @@ use crate::{ContentGrant, ContentOutputId, TransactionId};
 use std::ops::RangeInclusive;
 
 pub mod allocation;
+pub mod client;
 pub mod discovery;
 pub mod frame;
 pub mod loans;
