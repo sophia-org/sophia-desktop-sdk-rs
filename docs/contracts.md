@@ -352,6 +352,10 @@ does this:
 - Outcome kind 3, reason 11 on a commit that changes only the bar: it keeps the
   accepted picture and commits it again after a click on that bar. Nothing tells the
   client when a lock cover has gone, so do not try again in a loop.
+- Outcome kind 3, reason 11 on `Change::PopoutLeaves`: it waits 1000 ms and tries
+  once, and again after each one. A click on that bar brings one attempt forward.
+  Until then it commits nothing and opens no stream there. The
+  [revision 20 draft](../spec/sophia-shell-r20.md) has the whole rule.
 - `LoanEnd::Stale`: the allocation is over. The news of it can come later.
 
 ### What has run against a real Session

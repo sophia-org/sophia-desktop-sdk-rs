@@ -12,6 +12,14 @@ thread_local!(static LINES: RefCell<Vec<String>> = const { RefCell::new(Vec::new
 type Opens = Vec<(TransactionId, ShellFrameStreamKey, u64)>;
 thread_local!(static OPENS: RefCell<Opens> = const { RefCell::new(Vec::new()) });
 
+// What the program is told of the time, in ms.
+thread_local!(static CLOCK: std::cell::Cell<(Instant, u64)> = std::cell::Cell::new((Instant::now(), 0)));
+
+fn clock() -> Instant {
+    let (start, now) = CLOCK.get();
+    start + Duration::from_millis(now)
+}
+
 fn said() -> Vec<String> {
     LINES.with(|lines| lines.take())
 }
@@ -73,7 +81,7 @@ impl Session {
         said();
         let log = |line: &str| LINES.with(|lines| lines.borrow_mut().push(line.into()));
         Self {
-            bars: program::Bars::new(connection, log),
+            bars: program::Bars::new(connection, log, clock),
             peer,
             files,
             held: vec![],
@@ -937,5 +945,72 @@ fn a_cancelled_scene_waits_for_a_click() {
         session.run();
         assert_eq!(said(), ["r22 ready 2 3 2"]);
         assert_eq!(session.drawn, [[0x20, 0x10, 0x40, 255]]);
+    }
+}
+
+/// The lock comes while the popout is open. Each attempt to take it away is
+/// cancelled until the cover goes, and nothing tells the client when.
+#[test]
+fn a_cancelled_removal_of_the_popout_is_tried_again_after_a_second() {
+    for pointer in [false, true] {
+        let mut session = Session::start(pointer);
+        let at = |now| CLOCK.set((CLOCK.get().0, now));
+        let due = |session: &Session| session.bars.wait().as_millis();
+        at(0);
+        session.press(1, 2, 2);
+        session.run();
+        session.drawn.clear();
+        session.slow = true;
+        let cancelled = |session: &mut Session| {
+            let shown = session.scenes.len();
+            session.run();
+            assert_eq!(session.new_scenes(shown), [(2, 1)]);
+            session.outcome(3, 11);
+            session.scenes.pop();
+            session.run();
+            assert_eq!(session.scenes.len(), shown, "no second one");
+        };
+        session.press(2, 2, 0);
+        cancelled(&mut session);
+        assert_eq!(due(&session), 1000);
+
+        // The other bar goes on.
+        at(999);
+        let shown = session.scenes.len();
+        session.press(3, 1, 1);
+        session.run();
+        assert_eq!(session.new_scenes(shown), [(1, 1)]);
+        session.outcome(2, 0);
+        session.run();
+        assert_eq!(session.scenes.len(), shown + 1);
+        assert_eq!(due(&session), 1);
+        at(1000);
+        cancelled(&mut session);
+
+        // One click brings an attempt forward, and the next does not.
+        at(1500);
+        session.press(4, 2, 1);
+        cancelled(&mut session);
+        for now in [1600, 2499] {
+            at(now);
+            if now == 1600 {
+                session.press(5, 2, 1);
+            }
+            session.run();
+            assert_eq!(session.scenes.len(), shown + 1);
+            assert_eq!(due(&session), u128::from(2500 - now));
+        }
+
+        // The cover is gone. The repaints that are owed come after the popout.
+        assert_eq!(session.held.len(), 3);
+        session.slow = false;
+        at(2500);
+        session.run();
+        assert_eq!(session.new_scenes(shown + 1), [(2, 1); 3]);
+        let tones = [[0x60, 0x20, 0xa0, 255], [0xa0, 0x40, 0xe0, 255]];
+        assert_eq!(session.drawn, tones);
+        assert_eq!(session.held.len(), 2);
+        assert_eq!(session.answers.len(), 5);
+        assert_eq!(due(&session), 1000);
     }
 }

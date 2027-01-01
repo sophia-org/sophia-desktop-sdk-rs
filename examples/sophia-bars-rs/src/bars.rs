@@ -5,7 +5,11 @@ use sophia_shell_client::{
 };
 use sophia_shell_protocol::shell_files::{ShellFileKind, ShellFrameRecord};
 use sophia_shell_protocol::*;
-use std::{collections::VecDeque, io::Write, time::Duration};
+use std::{
+    collections::VecDeque,
+    io::Write,
+    time::{Duration, Instant},
+};
 
 pub type Error = Box<dyn std::error::Error>;
 
@@ -15,6 +19,8 @@ const CONSUMED: u16 = 1;
 const STALE: u16 = 2;
 /// Session was taking the popout away.
 const CANCELLED: u16 = 11;
+/// After a cancelled removal of the popout.
+const RETRY: Duration = Duration::from_secs(1);
 /// By source, as 0xRRGGBB.
 const PALETTES: [[u32; 4]; 3] = [
     [0x102040, 0x2060a0, 0x40a0e0, 0xa0e0ff],
@@ -141,6 +147,11 @@ struct Bar {
     /// Session cancelled the scene with the accepted picture, as it does when the
     /// lock comes. Only a click on this bar commits that picture again.
     waits: bool,
+    /// Session cancelled the scene that takes the popout away. Until then this bar
+    /// commits nothing, opens no stream and is not painted again.
+    pause: Option<Instant>,
+    /// A click brought the last attempt forward. None may shorten the next pause.
+    early: bool,
     /// Of the last scene that was presented, or 0.
     epoch: u64,
 }
@@ -166,6 +177,7 @@ impl Popout {
 pub struct Bars {
     connection: ShellConnection,
     say: fn(&str),
+    now: fn() -> Instant,
     facts: Option<ContentOutputFacts>,
     rows: Vec<OutputBinding>,
     bars: Vec<Bar>,
@@ -181,12 +193,12 @@ pub struct Bars {
 }
 
 pub fn run(connection: ShellConnection, stopping: fn() -> bool) -> Result<(), Error> {
-    let mut bars = Bars::new(connection, line);
+    let mut bars = Bars::new(connection, line, Instant::now);
     while !stopping() {
         if !bars.step()? {
             return Ok(());
         }
-        match bars.connection.wait_for_io(Duration::from_secs(1)) {
+        match bars.connection.wait_for_io(bars.wait()) {
             Ok(()) => {}
             Err(ShellClientError::PeerClosed) => return Ok(()),
             Err(error) => return Err(error.into()),
@@ -196,10 +208,11 @@ pub fn run(connection: ShellConnection, stopping: fn() -> bool) -> Result<(), Er
 }
 
 impl Bars {
-    pub fn new(connection: ShellConnection, say: fn(&str)) -> Self {
+    pub fn new(connection: ShellConnection, say: fn(&str), now: fn() -> Instant) -> Self {
         Self {
             connection,
             say,
+            now,
             facts: None,
             rows: Vec::new(),
             bars: Vec::new(),
@@ -211,6 +224,14 @@ impl Bars {
             requests: 0,
             checked: false,
         }
+    }
+
+    /// Until the next attempt to take the popout away, or a look at the signals.
+    pub fn wait(&self) -> Duration {
+        let now = (self.now)();
+        let due = self.bars.iter().filter_map(|bar| bar.pause);
+        let left = due.map(|due| due.saturating_duration_since(now));
+        left.fold(Duration::from_secs(1), Duration::min)
     }
 
     /// Takes everything that came and does what it allows. False once Session
@@ -234,15 +255,18 @@ impl Bars {
         while let Some((_, record)) = self.connection.take_content()? {
             self.content(record)?;
         }
-        while let Some(frame) = self.connection.take_frame()? {
-            self.frame(&frame);
-        }
+        // Before the frames: a click that came ahead of a cancellation must not
+        // shorten the pause after it.
         while let Some(input) = self.connection.take_pointer()? {
             if let PointerInput::Action(_, action) = input
                 && matches!(action.kind, 1 | 2)
             {
+                self.hurry(&action);
                 self.actions.push_back(action);
             }
+        }
+        while let Some(frame) = self.connection.take_frame()? {
+            self.frame(&frame);
         }
         while self.connection.take_indicators()?.is_some() {}
         while let Some(bindings) = self.connection.take_output_bindings()? {
@@ -406,6 +430,15 @@ impl Bars {
                             bar.waits = true;
                         }
                     }
+                    // The rule of revision 20, "Retrying a cancelled cleanup".
+                    None if (outcome.kind, reason, change)
+                        == (3, CANCELLED, Some(Change::PopoutLeaves)) =>
+                    {
+                        let due = (self.now)() + RETRY;
+                        if let Some(bar) = self.bar(binding) {
+                            bar.pause = Some(due);
+                        }
+                    }
                     _ => {
                         let text = format!("a scene was refused, reason {reason}");
                         self.trouble.push((binding, text));
@@ -434,11 +467,24 @@ impl Bars {
         }
     }
 
+    /// The first click on a bar that pauses brings the next attempt forward.
+    fn hurry(&mut self, action: &ContentAction) {
+        let of = |bar: &&mut Bar| bar.surface.is(action.allocation) && !bar.early;
+        if let Some(bar) = self.bars.iter_mut().find(of)
+            && action.kind == 1
+            && matches!(action.target_id, 1 | 2)
+            && bar.pause.take().is_some()
+        {
+            bar.early = true;
+        }
+    }
+
     fn presented(&mut self, binding: u64, epoch: u64) {
         let (say, output) = (self.say, self.output(binding));
         let Some(bar) = self.bar(binding) else { return };
         let first = bar.epoch == 0;
         bar.epoch = epoch;
+        bar.early = false;
         match bar.flight.take() {
             Some(Change::Bar) => {
                 bar.surface.stage = Stage::Shown;
@@ -592,6 +638,8 @@ impl Bars {
                     flight: None,
                     cancelled: 0,
                     waits: false,
+                    pause: None,
+                    early: false,
                     epoch: 0,
                 });
             }
@@ -602,6 +650,13 @@ impl Bars {
     fn show_bars(&mut self) -> Result<(), Error> {
         for at in 0..self.bars.len() {
             let bar = &mut self.bars[at];
+            if let Some(due) = bar.pause {
+                if (self.now)() < due {
+                    continue;
+                }
+                bar.pause = None;
+                bar.early = false;
+            }
             if bar.surface.stage == Stage::Shown && bar.clicks > 0 {
                 bar.clicks -= 1;
                 bar.repaints += 1;
