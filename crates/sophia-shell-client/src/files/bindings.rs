@@ -28,13 +28,16 @@ use sophia_shell_protocol::{
 use super::pointer::PointerInput;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use sophia_shell_protocol::{
-    TransactionId,
+    ContentAction, TransactionId,
     shell_files::{ShellFileHeader, ShellFrameRecord},
     shell_r20::pointer::PointerState,
     shell_r22::{discovery::TargetRole, input},
 };
 
 pub(super) use selection::REVISION;
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const CLICKS_KEPT: usize = 16;
 
 pub(super) struct Bindings {
     pub(super) max_bar_sources: u32,
@@ -43,6 +46,9 @@ pub(super) struct Bindings {
     pub(super) lending: super::lending::Lending,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     streams: super::streams::Streams,
+    /// The last clicks that were answered consumed and not activated, oldest first.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    clicked: Vec<ContentAction>,
     /// Of the one file that is being fetched, with the qid asked for.
     pin: Option<(u64, Pin)>,
     /// The qid of the last `OutputBindings` read.
@@ -124,6 +130,8 @@ impl Bindings {
                 .ok_or(Error::Protocol("resource limits"))?,
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             streams: super::streams::Streams::new(&limits),
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            clicked: Vec::new(),
             pin: None,
             read: None,
             due: false,
@@ -547,30 +555,60 @@ impl ShellConnection {
         if !(1..=2).contains(&disposition) {
             return Err(Error::InvalidArgument("disposition"));
         }
-        self.submit_input(|wire, transaction| {
+        // On a copy: it is held until the answer is queued.
+        let action = self.pointer_state().cloned();
+        let action = action.and_then(|mut state| state.answer(event_id));
+        let ticket = self.submit_input(|wire, transaction| {
             wire.encode_pointer_answer(transaction, event_id, disposition)
-        })
+        })?;
+        if let (Some(_), Some(action), Some(bindings)) = (ticket, action, &mut self.wire.bindings)
+            && (action.kind, disposition) == (1, 1)
+        {
+            if bindings.clicked.len() == CLICKS_KEPT {
+                bindings.clicked.remove(0);
+            }
+            bindings.clicked.push(action);
+        }
+        Ok(ticket)
     }
 
     /// Asks the window manager for the action of the indicator that was clicked.
-    /// `take_pointer` gave its `Action`, and `snapshot_generation` names the set
-    /// that [`Self::take_indicators`] gave. None if the action is not held, as in
-    /// [`Self::answer_input`]. It stays held: answer it next, as any other.
-    /// [`Self::take_indicator_activation_outcome`] tells how it went, by the
-    /// same event. Ask once: Session finds a second one stale.
+    /// First say with [`Self::answer_input`] that the `Action` is consumed.
+    /// `snapshot_generation` names the set that [`Self::take_indicators`] gave.
+    /// None, and nothing is sent, if `event_id` is not one of the last 16 clicks
+    /// answered so, or was activated already. Session judges the deadline and
+    /// the set. [`Self::take_indicator_activation_outcome`] tells, by the event.
     ///
     /// # Errors
-    /// A closed connection, a full queue, generation 0, or an action that is not
-    /// a click. Nothing is sent.
+    /// A closed connection, a full queue or generation 0. It may then be asked
+    /// again.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn activate_indicator(
         &mut self,
         event_id: u64,
         snapshot_generation: u64,
     ) -> Result<Option<Ticket>, Error> {
-        self.submit_input(|wire, transaction| {
-            wire.encode_indicator_click(transaction, event_id, snapshot_generation)
-        })
+        if snapshot_generation == 0 {
+            return Err(Error::InvalidArgument("snapshot generation"));
+        }
+        let bindings = self
+            .wire
+            .bindings
+            .as_ref()
+            .ok_or(Error::UnsupportedOnWire)?;
+        let mut clicked = bindings.clicked.iter();
+        let Some(action) = clicked.find(|action| action.event_id == event_id).cloned() else {
+            return Ok(None);
+        };
+        let ticket = self.submit_input(|wire, transaction| {
+            wire.encode_indicator_click(transaction, &action, snapshot_generation)
+        })?;
+        if let Some(bindings) = &mut self.wire.bindings {
+            bindings
+                .clicked
+                .retain(|action| action.event_id != event_id);
+        }
+        Ok(ticket)
     }
 
     /// Acknowledges every pointer record of one kind that was received. Call it

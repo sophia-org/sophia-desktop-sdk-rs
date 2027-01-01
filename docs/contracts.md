@@ -304,8 +304,9 @@ programs need the feature `experimental-output-bindings`.
 `panel_outputs` offers the base and `panel_outputs_pointer` adds `TARGET_POINTER`.
 `take_pointer` delivers every `Action` and pointer record of either profile.
 `answer_input` and `acknowledge_pointer` send the acks.
-For a click on an indicator call `activate_indicator` with the event and the
-generation from `take_indicators`, then `answer_input`. The result comes from
+For a click on an indicator, first answer it as consumed. Then call
+`activate_indicator` with its event and the generation from
+`take_indicators`, before the acknowledgement time is over. The result comes from
 `take_indicator_activation_outcome`. It has only run against a scripted Session.
 
 - An input is judged when it arrives. It ends the connection if it names a

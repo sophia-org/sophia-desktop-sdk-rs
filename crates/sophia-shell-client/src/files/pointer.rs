@@ -204,21 +204,15 @@ impl FileWire {
         Ok(self.stage_records(vec![bytes]))
     }
 
-    /// The activation that a held click on an indicator asks for.
+    /// The activation that an answered click on an indicator asks for.
     #[cfg(feature = "experimental-output-bindings")]
     pub(super) fn encode_indicator_click(
         &mut self,
         transaction: TransactionId,
-        event_id: u64,
+        action: &ContentAction,
         snapshot_generation: u64,
     ) -> Result<Vec<Vec<u8>>, Error> {
-        // On a copy: the action stays held for its answer.
-        let Some(action) = self.live_pointer()?.state.clone().answer(event_id) else {
-            return Ok(Vec::new());
-        };
-        if action.kind != 1 || snapshot_generation == 0 {
-            return Err(Error::InvalidArgument("indicator activation"));
-        }
+        self.live_pointer()?;
         let bytes = self.indicator_activate(
             transaction,
             sophia_shell_protocol::ShellIndicatorActivation {
@@ -227,7 +221,7 @@ impl FileWire {
                 output: sophia_shell_protocol::OutputId::from_raw(action.output.id),
                 indicator: action.target_id,
                 action: action.action_id,
-                event_id,
+                event_id: action.event_id,
             },
         )?;
         Ok(self.stage_records(vec![bytes]))

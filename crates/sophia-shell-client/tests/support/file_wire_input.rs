@@ -165,8 +165,12 @@ fn a_click_on_an_indicator_asks_for_its_action() {
     (at.target_id, at.action_id) = (shown.indicator, shown.action);
     desk.act(4, 1, at);
     desk.hears();
+    // Only after the answer.
+    assert_eq!(desk.connection.activate_indicator(4, 4), Ok(None));
+    let ticket = desk.connection.answer_input(4, 1).unwrap().unwrap();
+    let (transaction, ack) = answer_in(&desk.taken(ticket));
+    assert_eq!((ack.event_id, ack.disposition), (4, 1));
     assert!(desk.connection.activate_indicator(4, 0).is_err());
-    assert_eq!(desk.connection.activate_indicator(5, 4), Ok(None));
     let ticket = desk.connection.activate_indicator(4, set.generation);
     let record = desk.taken(ticket.unwrap().unwrap());
     let sent = decode_shell_file_indicator_activate(&record).unwrap();
@@ -179,11 +183,7 @@ fn a_click_on_an_indicator_asks_for_its_action() {
         event_id: 4,
     };
     assert_eq!(sent.activation, activation);
-    // The click is still held, and its answer has the next number.
-    let ticket = desk.connection.answer_input(4, 1).unwrap().unwrap();
-    let (transaction, ack) = answer_in(&desk.taken(ticket));
-    assert_eq!((ack.event_id, ack.disposition), (4, 1));
-    assert_eq!(transaction, sent.transaction.raw() + 1);
+    assert_eq!(sent.transaction.raw(), transaction + 1);
     assert_eq!(desk.connection.activate_indicator(4, 4), Ok(None));
 
     let outcome = ShellIndicatorActivationOutcome {
@@ -208,6 +208,12 @@ fn a_click_on_an_indicator_asks_for_its_action() {
         desk.connection.take_indicator_activation_outcome(),
         Ok(Some((sent.transaction, outcome)))
     );
+    // A stale answer activates nothing.
+    desk.act(5, 1, at);
+    desk.hears();
+    let ticket = desk.connection.answer_input(5, 2).unwrap().unwrap();
+    desk.taken(ticket);
+    assert_eq!(desk.connection.activate_indicator(5, 4), Ok(None));
 }
 
 #[test]
