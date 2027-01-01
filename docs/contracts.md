@@ -164,19 +164,26 @@ describes requests for a named opening. Their layouts and golden tables
 are included for review. This SDK implements neither draft. It does not
 offer shell revision 21 or issue admin version 2 commands.
 
-## Shell revision 22, the bindings object only
+## Shell revision 22, selection, Limits and the bindings object only
 
 The [revision 22 draft](../spec/sophia-shell-r22.md) lets one bar connection
-serve several outputs. This SDK implements one part of it: a hidden codec for
-the whole `OutputBindings` file, object kind 9. It needs the
-`experimental-shell-r22` feature of `sophia-shell-protocol`, off by default. The
-C SDK has the same codec, and both run one table of 56 files, 12 accepted and
-44 refused.
+serve several outputs. This SDK implements two parts of it, as hidden codecs
+behind the `experimental-shell-r22` feature of `sophia-shell-protocol`, which is
+off by default and turns on the revision 20 codecs:
+
+- Selection and Limits, with the choices of the first Linux host: the base
+  `0x430040781` alone or with `TARGET_POINTER`. The other three extensions
+  cannot be offered, and their fields in Limits must be 0. `max_bar_sources` is
+  1 to 3, as on the wire.
+- The whole `OutputBindings` file, object kind 9.
+
+The C SDK runs the same two tables: 85 selection and Limits rows, 12 of them
+accepted, and 56 bindings files, 12 accepted and 44 refused.
 
 No client offers revision 22. Kind 9 is not a `ShellFileKind`, and no decoder
 accepts an announcement of it. The codec does not check a publication against
-`Outputs` or against the one before it. Limits, allocation, streams and
-discovery at revision 22 have no code.
+`Outputs` or against the one before it. Allocation, streams and discovery at
+revision 22 have no code.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records
 

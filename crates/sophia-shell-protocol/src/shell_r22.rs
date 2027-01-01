@@ -1,15 +1,15 @@
-//! Draft shell revision 22: the `OutputBindings` object, kind 9, and nothing
-//! else. No client offers the revision. The layout is that of
-//! `protocol/sophia-shell-r22.kdl` at signed Sophia
-//! `b6f6e76470c0154ce241657702956083f928be36`, which is not copied into `spec/`
-//! yet. [`ShellFileKind`](crate::shell_files::ShellFileKind) does not know kind
-//! 9, so the envelope is read and written here.
+//! Draft shell revision 22 (`spec/sophia-shell-r22.md`): selection, Limits and
+//! the `OutputBindings` object, kind 9. No client offers the revision.
+//! [`ShellFileKind`](crate::shell_files::ShellFileKind) does not know kind 9, so
+//! the envelope of that object is read and written here.
 use crate::byte_cursor::Cursor;
 use crate::shell_files::{
     SHELL_FILE_API_VERSION, SHELL_FILE_HEADER_BYTES, ShellFileCodecError, ShellFilePayloadError,
 };
 use crate::{ContentGrant, ContentOutputId, TransactionId};
 use std::ops::RangeInclusive;
+
+pub mod selection;
 
 pub const OUTPUT_BINDINGS: u16 = 9;
 pub const MAX_BINDING_ROWS: usize = 19;
