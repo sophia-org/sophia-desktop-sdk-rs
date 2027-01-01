@@ -28,13 +28,6 @@ pub use files::Connecting;
     feature = "experimental-target-pointer"
 ))]
 pub use files::PointerInput;
-/// What [`PointerInput`] holds, and the flags of a target in a commit.
-#[cfg(feature = "experimental-target-pointer")]
-#[doc(inline)]
-pub use sophia_shell_protocol::shell_r20::pointer::{
-    DRAG_X, DRAG_Y, HOVER, PRESS, Place, PointerEvent, PointerValue, STEPS_HORIZONTAL,
-    STEPS_VERTICAL,
-};
 pub use files::ShellStatus;
 pub use files::image_adapter::{
     IMAGE_CAPABILITY_DMA_BUF, IMAGE_CAPABILITY_OWNED_RING, IMAGE_CAPABILITY_SEALED, ImageAdapter,
@@ -49,13 +42,6 @@ pub use files::{
     lending::{EndedLoan, LoanEnd},
     streams::{Change, Scene},
 };
-/// What `take_output_bindings` returns and `ask_for_allocation` takes.
-#[cfg(feature = "experimental-output-bindings")]
-#[doc(inline)]
-pub use sophia_shell_protocol::shell_r22::{
-    BindingState, OutputBinding, OutputBindings, UnboundReason,
-    client::{Ask, Want},
-};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
 pub use native_lifecycle::{PullBindError, PullRebind};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
@@ -64,6 +50,20 @@ pub use sophia_image_producer::{
     ChannelState as ImageChannelState, CloseCause as ImageCloseCause, ImagePath, OfferInfo,
     OfferState, OwnedRingSlotFill, ProducerMetadata, ProducerRoleBounds,
     ReadyEvents as ImageReadyEvents, RingOfferInfo, RingOfferState, RingUpload,
+};
+/// What `PointerInput` holds, and the flags of a target in a commit.
+#[cfg(feature = "experimental-target-pointer")]
+#[doc(inline)]
+pub use sophia_shell_protocol::shell_r20::pointer::{
+    DRAG_X, DRAG_Y, HOVER, PRESS, Place, PointerEvent, PointerValue, STEPS_HORIZONTAL,
+    STEPS_VERTICAL,
+};
+/// What `take_output_bindings` returns and `ask_for_allocation` takes.
+#[cfg(feature = "experimental-output-bindings")]
+#[doc(inline)]
+pub use sophia_shell_protocol::shell_r22::{
+    BindingState, OutputBinding, OutputBindings, UnboundReason,
+    client::{Ask, Want},
 };
 mod image_owned_fill;
 mod lifecycle;
