@@ -100,15 +100,14 @@ pub struct Client {
 
 impl Client {
     /// `limits` are those of the connection. `None` if they have no source or
-    /// more than three. Without a `channel` every `SP2D` is foreign. The two
-    /// files do not need one.
-    pub fn new(limits: &Limits, channel: Option<u64>) -> Option<Self> {
+    /// more than three. Take `channel` from what the connection was granted, and
+    /// never from an `SP2D`.
+    pub fn new(limits: &Limits, channel: u64) -> Option<Self> {
         let content = limits.base.base.clone();
         let grant = content.grant;
         let connection = Connection {
             grant,
-            // No record can have channel 0.
-            channel: channel.unwrap_or(0),
+            channel,
             max_bar_sources: limits.max_bar_sources,
             // The bit can be selected and the overlay still not granted. The
             // decoder refuses a 1 here without the bit.

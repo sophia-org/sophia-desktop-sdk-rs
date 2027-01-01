@@ -408,7 +408,7 @@ impl FileWire {
     }
 
     /// Whether a later same-feed announcement is already buffered.
-    pub(super) fn superseded(&self, feed: ShellFileKind) -> bool {
+    fn superseded(&self, feed: ShellFileKind) -> bool {
         let mut rest = &self.event_buf[..];
         while let Some(size) = complete_record(rest) {
             let record = &rest[..size];

@@ -214,8 +214,8 @@ them together:
 - After the end a source with an open loan stays taken. `Client` does not know
   the loans, so the caller has to keep to that.
 
-It opens and sends nothing. The trial connection below gives it its two files.
-Grants, `SP2D` and loans do not reach it from any connection. Both SDKs run the same
+It opens and sends nothing. The trial connection below gives it its two files
+and `SP2D`. Grants and loans do not reach it from any connection. Both SDKs run the same
 123 joined rows and the same 177 cases of real bytes. One of them,
 `a-sixth-live-allocation`, is older than the rule of one popout and now ends at its
 fourth grant.
@@ -237,10 +237,15 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
   before using them together.
 - Both files and their announcements go through `client::Client` before they are
   delivered, so a contradiction ends the connection, also in a file that the
-  caller asked for. `may_ask_for_bar` says whether the newest announced files are
-  read and agree, and the binding is Bound.
-- Neither file names the pixel channel. The state has none here, so it would
-  refuse every `SP2D`.
+  caller asked for.
+- `pixel-pull-v1` is opened once. `SP2D` is read whole from it after each new
+  file of bindings, one read at a time. The channel has to be the
+  `content_grant_epoch` of the Limits, and an `SP2D` never changes that. Any
+  failure of that file ends the connection.
+- `may_ask_for_bar` says whether a bar could be asked for now. Every byte of the
+  journal that was received must be handled, and no event may wait for the
+  caller. The newest announced files must be read and agree, `SP2D` must be read
+  after them, and the binding must be Bound. Nothing else waits for this.
 - At every other revision, an announcement of kind 9 ends the connection and the
   file is never opened.
 

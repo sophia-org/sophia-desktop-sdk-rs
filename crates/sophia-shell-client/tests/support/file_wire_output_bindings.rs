@@ -60,7 +60,21 @@ fn attach(
     let mut peer = peer.join().unwrap();
     std::fs::remove_file(path).unwrap();
     peer.reset_logs();
+    peer.discovery = targets([EPOCH, 3, 3], &[]);
     (connection, peer)
+}
+
+/// `SP2D` of a connection, grant and channel.
+fn targets(ids: [u64; 3], rows: &[[u64; 8]]) -> Vec<u8> {
+    let magic = u64::from(u32::from_le_bytes(*b"SP2D"));
+    let size = 40 + 64 * rows.len() as u64;
+    let [connection, grant, channel] = ids;
+    let prefix = [magic | size << 32, connection, grant, channel];
+    let words = prefix.into_iter().chain([rows.len() as u64]);
+    words
+        .chain(rows.iter().flatten().copied())
+        .flat_map(u64::to_le_bytes)
+        .collect()
 }
 
 fn open() -> (ShellConnection, Peer) {
@@ -493,13 +507,21 @@ fn serve(peer: &mut Peer, node: &str, qid: u64, file: &str) {
     publish(peer, node, qid, shared(file), usize::MAX);
 }
 
+/// Pushes a shared announcement, which has to be the next event.
+fn say(peer: &mut Peer, row: &str) {
+    let event = shared(row);
+    assert_eq!(event[24..32], peer.take_sequence().to_le_bytes(), "{row}");
+    peer.push(event);
+}
+
 /// Publishes, announces and reads one shared file.
-fn told(connection: &mut ShellConnection, peer: &mut Peer, say: &str, qid: u64, file: &str) {
+fn told(connection: &mut ShellConnection, peer: &mut Peer, row: &str, qid: u64, file: &str) {
     let node = if qid >> 8 == 9 { NODE } else { "outputs" };
     serve(peer, node, qid, file);
-    peer.push(shared(say));
+    say(peer, row);
     if node == NODE {
         take(connection, peer);
+        a_few_passes(connection, peer);
     } else {
         outputs_taken(connection, peer);
     }
@@ -561,6 +583,7 @@ fn a_bar_may_be_asked_for_only_when_both_files_agree() {
             serve(&mut peer, NODE, qid, file);
             announcement(&mut peer, kind, facts, qid);
             take(&mut connection, &mut peer);
+            a_few_passes(&mut connection, &mut peer);
         } else {
             serve(&mut peer, "outputs", qid, file);
             announcement(&mut peer, kind, facts, qid);
@@ -584,10 +607,10 @@ fn newer_outputs_block_while_their_announcement_still_waits() {
     let (mut connection, mut peer) = fresh();
     serve(&mut peer, NODE, 0x902, "bindings-2");
     peer.hold_object_reads = true;
-    peer.push(shared("say-bindings-2"));
+    say(&mut peer, "say-bindings-2");
     drive(&mut connection, &mut peer, |_, peer| peer.opens.len() == 3).unwrap();
     serve(&mut peer, "outputs", 0x601, "outputs-6");
-    peer.push(shared("say-outputs-6"));
+    say(&mut peer, "say-outputs-6");
     a_few_passes(&mut connection, &mut peer);
     peer.release_object_reads();
     take(&mut connection, &mut peer);
@@ -610,7 +633,7 @@ fn an_announcement_counts_before_the_caller_consumes_it() {
     let (mut connection, mut peer) = fresh();
     connection.set_automatic_event_delivery(false).unwrap();
     serve(&mut peer, NODE, 0x902, "bindings-2");
-    peer.push(shared("say-bindings-2"));
+    say(&mut peer, "say-bindings-2");
     drive(&mut connection, &mut peer, |connection, _| {
         connection.journal_event().is_some()
     })
@@ -618,6 +641,7 @@ fn an_announcement_counts_before_the_caller_consumes_it() {
     assert_eq!(asks(&connection), []);
     assert_eq!(connection.consume_journal_event(), Ok(true));
     take(&mut connection, &mut peer);
+    a_few_passes(&mut connection, &mut peer);
     assert_eq!(asks(&connection), [1, 2]);
 }
 
@@ -626,39 +650,210 @@ fn a_newer_announcement_blocks_until_its_file_is_read() {
     let (mut connection, mut peer) = fresh();
     serve(&mut peer, NODE, 0x902, "bindings-2");
     peer.hold_object_reads = true;
-    peer.push(shared("say-bindings-2"));
+    say(&mut peer, "say-bindings-2");
     drive(&mut connection, &mut peer, |_, peer| peer.opens.len() == 3).unwrap();
     a_few_passes(&mut connection, &mut peer);
     assert_eq!(asks(&connection), []);
     peer.release_object_reads();
     take(&mut connection, &mut peer);
+    a_few_passes(&mut connection, &mut peer);
     assert_eq!(asks(&connection), [1, 2]);
     assert!(peer.transactions.is_empty());
 }
 
-/// The caller keeps a repeated announcement back, which changes nothing. The
-/// newer one behind it is received but not handled, and blocks all the same.
+/// The caller holds an event back that changes nothing for a bar. What came
+/// after it is not handled, so nobody can say that it is no newer file.
 #[test]
-fn an_announcement_behind_a_held_event_blocks_too() {
-    const OUTPUTS: u16 = ShellFileKind::Outputs as u16;
-    for (kind, facts, qid) in [(OUTPUT_BINDINGS, 5, 0x902), (OUTPUTS, 6, 0x601)] {
-        let (mut connection, mut peer) = open_shared();
-        serve(&mut peer, "outputs", 0x501, "outputs-5");
-        announcement(&mut peer, OUTPUTS, 5, 0x501);
-        serve(&mut peer, NODE, 0x901, "bindings-1");
-        announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x901);
-        take(&mut connection, &mut peer);
-        connection.set_automatic_event_delivery(false).unwrap();
-        announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x901);
-        drive(&mut connection, &mut peer, |connection, _| {
-            connection.journal_event().is_some()
-        })
-        .unwrap();
-        assert_eq!(asks(&connection), [1]);
-        announcement(&mut peer, kind, facts, qid);
+fn an_event_that_is_not_consumed_holds_the_ask_and_nothing_else() {
+    let (mut connection, mut peer) = open_shared();
+    outputs_read(&mut connection, &mut peer);
+    connection.set_automatic_event_delivery(false).unwrap();
+    serve(&mut peer, NODE, 0x901, "bindings-1");
+    peer.hold_object_reads = true;
+    say(&mut peer, "say-bindings-1");
+    drive(&mut connection, &mut peer, |connection, _| {
+        connection.journal_event().is_some()
+    })
+    .unwrap();
+    assert_eq!(connection.consume_journal_event(), Ok(true));
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(peer.opens.len(), 2);
+    let last = announcement(&mut peer, ShellFileKind::Indicators as u16, 1, 0x701);
+    serve(&mut peer, "indicators", 0x701, "outputs-5");
+    a_few_passes(&mut connection, &mut peer);
+    // The open file is read, and its event is acknowledged.
+    peer.release_object_reads();
+    take(&mut connection, &mut peer);
+    until_acked(&mut connection, &mut peer, last - 1);
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(peer.discovery_reads.len(), 1);
+    assert!(connection.journal_event().is_some());
+    assert_eq!(asks(&connection), []);
+    connection.set_automatic_snapshot_fetch(false).unwrap();
+    assert_eq!(connection.consume_journal_event(), Ok(true));
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(asks(&connection), [1]);
+}
+
+#[test]
+fn a_part_of_an_event_holds_the_ask_until_the_rest_is_handled() {
+    for cut in [1, 55] {
+        let (mut connection, mut peer) = fresh();
+        let mut body = u64::from(ShellFileKind::Indicators as u16)
+            .to_le_bytes()
+            .to_vec();
+        body.extend(1_u64.to_le_bytes());
+        body.extend(0x701_u64.to_le_bytes());
+        let event = peer.event(ShellFileKind::ObjectPublished, &body);
+        assert_eq!(event.len(), 56);
+        let (first, rest) = event.split_at(cut);
+        connection.set_automatic_snapshot_fetch(false).unwrap();
+        peer.push(first.to_vec());
         a_few_passes(&mut connection, &mut peer);
-        assert_eq!(asks(&connection), [], "{qid:#x}");
+        assert_eq!(asks(&connection), []);
+        peer.push(rest.to_vec());
+        a_few_passes(&mut connection, &mut peer);
+        assert_eq!(asks(&connection), [1]);
     }
+}
+
+/// The file is opened once and read whole, after each new file of bindings.
+#[test]
+fn the_targets_are_read_after_each_change_of_the_bindings() {
+    let (mut connection, mut peer) = open_shared();
+    outputs_read(&mut connection, &mut peer);
+    assert!(peer.discovery_opens.is_empty());
+    peer.hold_discovery_reads = true;
+    told(
+        &mut connection,
+        &mut peer,
+        "say-bindings-1",
+        0x901,
+        "bindings-1",
+    );
+    assert_eq!(peer.discovery_reads, [(0, 360)]);
+    assert_eq!(asks(&connection), []);
+    // Two changes during one read make one more.
+    told(
+        &mut connection,
+        &mut peer,
+        "say-bindings-2",
+        0x902,
+        "bindings-2",
+    );
+    let mut third = OutputBindings::decode(&shared("bindings-2"), 3).unwrap();
+    third.bindings_revision = 3;
+    announce(&mut peer, &third, 0x903);
+    take(&mut connection, &mut peer);
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(peer.discovery_reads.len(), 1);
+    peer.release_discovery_reads();
+    peer.hold_discovery_reads = true;
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(peer.discovery_reads, [(0, 360); 2]);
+    assert_eq!(asks(&connection), []);
+    peer.release_discovery_reads();
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(asks(&connection), [1, 2]);
+    // The same publication once more is no change.
+    let again = ShellFileObjectPublished {
+        object: ShellFileKind::OutputBindings,
+        generation: 5,
+        qid: 0x903,
+    };
+    assert_eq!(connection.prefetch_snapshot(again), Ok(true));
+    take(&mut connection, &mut peer);
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(peer.discovery_reads.len(), 2);
+    assert_eq!(peer.discovery_opens, [2]);
+    assert!(peer.transactions.is_empty());
+}
+
+/// The bar of the first binding, as Session would show it.
+const ROW: [u64; 8] = [1, 1, 1, 1, 1920, 24, 1, 1 | 1 << 32];
+
+/// Session has granted a bar that no result has told of yet.
+#[test]
+fn a_target_without_a_grant_holds_the_ask() {
+    let (mut connection, mut peer) = open_shared();
+    outputs_read(&mut connection, &mut peer);
+    peer.discovery = targets([EPOCH, 3, 3], &[ROW]);
+    told(
+        &mut connection,
+        &mut peer,
+        "say-bindings-1",
+        0x901,
+        "bindings-1",
+    );
+    assert_eq!(peer.discovery_reads.len(), 1);
+    assert_eq!(asks(&connection), []);
+    connection.poll_io().unwrap();
+}
+
+/// A failure of `pixel-pull-v1`, and every identity that is not our own.
+#[test]
+fn targets_that_cannot_be_ours_end_the_connection() {
+    let good = targets([EPOCH, 3, 3], &[]);
+    let mut wrong_source = ROW;
+    wrong_source[7] = 2 | 1 << 32;
+    type Edit<'a> = &'a dyn Fn(&mut Peer);
+    let edits: [(&str, Edit); 14] = [
+        ("connection", &|peer| {
+            peer.discovery = targets([18, 3, 3], &[])
+        }),
+        ("grant", &|peer| {
+            peer.discovery = targets([EPOCH, 4, 3], &[])
+        }),
+        ("channel", &|peer| {
+            peer.discovery = targets([EPOCH, 3, 4], &[])
+        }),
+        ("connection as channel", &|peer| {
+            peer.discovery = targets([EPOCH, 3, EPOCH], &[]);
+        }),
+        ("no channel", &|peer| {
+            peer.discovery = targets([EPOCH, 3, 0], &[])
+        }),
+        ("another source", &|peer| {
+            peer.discovery = targets([EPOCH, 3, 3], &[wrong_source]);
+        }),
+        ("one byte short", &|peer| {
+            peer.discovery = good[..39].to_vec()
+        }),
+        ("one byte more", &|peer| peer.discovery.push(0)),
+        ("no connection", &|peer| {
+            peer.discovery = targets([0, 3, 3], &[])
+        }),
+        ("no grant", &|peer| {
+            peer.discovery = targets([EPOCH, 0, 3], &[])
+        }),
+        ("nothing", &|peer| peer.discovery.clear()),
+        ("open error", &|peer| {
+            peer.open_error_nodes.insert("pixel-pull-v1".into(), 13);
+        }),
+        ("read error", &|peer| {
+            peer.read_error_nodes.insert("pixel-pull-v1".into(), 11);
+        }),
+        ("small iounit", &|peer| peer.discovery_iounit = 359),
+    ];
+    for (name, edit) in edits {
+        let (mut connection, mut peer) = open_shared();
+        outputs_read(&mut connection, &mut peer);
+        edit(&mut peer);
+        serve(&mut peer, NODE, 0x901, "bindings-1");
+        say(&mut peer, "say-bindings-1");
+        fail(&mut connection, &mut peer);
+        assert_eq!(asks(&connection), [], "{name}");
+        assert!(peer.transactions.is_empty());
+    }
+}
+
+#[test]
+fn a_gap_after_a_good_start_takes_the_ask_away() {
+    let (mut connection, mut peer) = fresh();
+    peer.take_sequence();
+    announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x901);
+    fail(&mut connection, &mut peer);
+    assert_eq!(asks(&connection), []);
 }
 
 #[test]
@@ -667,10 +862,10 @@ fn an_older_open_file_is_read_to_its_end_and_then_the_newer_one() {
     outputs_read(&mut connection, &mut peer);
     serve(&mut peer, NODE, 0x901, "bindings-1");
     peer.hold_object_reads = true;
-    peer.push(shared("say-bindings-1"));
+    say(&mut peer, "say-bindings-1");
     drive(&mut connection, &mut peer, |_, peer| peer.opens.len() == 2).unwrap();
     serve(&mut peer, NODE, 0x902, "bindings-2");
-    peer.push(shared("say-bindings-2"));
+    say(&mut peer, "say-bindings-2");
     a_few_passes(&mut connection, &mut peer);
     peer.release_object_reads();
     let older = take(&mut connection, &mut peer);
@@ -681,6 +876,7 @@ fn an_older_open_file_is_read_to_its_end_and_then_the_newer_one() {
     assert_eq!(asks(&connection), []);
     peer.release_object_reads();
     take(&mut connection, &mut peer);
+    a_few_passes(&mut connection, &mut peer);
     assert_eq!(asks(&connection), [1, 2]);
     assert!(peer.transactions.is_empty());
 }
@@ -693,7 +889,7 @@ fn files_that_contradict_under_the_same_facts_end_the_connection() {
     assert_eq!(file[128], 1);
     file[128] = 2;
     publish(&mut peer, NODE, 0x902, file, usize::MAX);
-    peer.push(shared("say-bindings-2"));
+    say(&mut peer, "say-bindings-2");
     fail(&mut connection, &mut peer);
     assert!(!matches!(connection.take_output_bindings(), Ok(Some(_))));
     assert_eq!(asks(&connection), []);
