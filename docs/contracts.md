@@ -174,10 +174,10 @@ off by default and turns on the revision 20 codecs:
 - Selection and Limits, with the choices of the first Linux host: the base
   `0x430040781` alone or with `TARGET_POINTER`. The other three extensions
   cannot be offered, and their fields in Limits must be 0. `max_bar_sources` is
-  1 to 3, as on the wire.
+  1 to 3, as on the wire, and `max_panels_per_output` is exactly 1.
 - The whole `OutputBindings` file, object kind 9.
 
-The C SDK runs the same two tables: 85 selection and Limits rows, 12 of them
+The C SDK runs the same two tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.
 
 No client offers revision 22. Kind 9 is not a `ShellFileKind`, and no decoder

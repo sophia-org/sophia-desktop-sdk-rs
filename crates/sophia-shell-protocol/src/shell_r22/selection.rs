@@ -54,11 +54,15 @@ pub fn accepts(offer: ShellV1ClientHello, reply: &ShellFileNegotiated) -> bool {
         && select(offer, TARGET_POINTER) == Some(reply.welcome.capabilities)
 }
 
-/// The envelope and the grant name one connection.
-fn same_epoch(envelope: u64, limits: &shell_r20::Limits) -> Result<(), ShellFilePayloadError> {
-    (envelope == limits.base.grant.connection_epoch)
+/// What revision 22 adds to the rules for the first 296 bytes: the envelope and
+/// the grant name one connection, and an output has exactly one bar.
+fn check_base(envelope: u64, limits: &shell_r20::Limits) -> Result<(), ShellFilePayloadError> {
+    if envelope != limits.base.grant.connection_epoch {
+        return Err(ShellFilePayloadError::Identity);
+    }
+    (limits.base.max_panels_per_output == 1)
         .then_some(())
-        .ok_or(ShellFilePayloadError::Identity)
+        .ok_or(ShellFilePayloadError::Value)
 }
 
 fn known(extensions: u64, max_bar_sources: u16) -> Result<(), ShellFilePayloadError> {
@@ -74,7 +78,7 @@ impl Limits {
         extensions: u64,
     ) -> Result<Vec<u8>, ShellFilePayloadError> {
         known(extensions, self.max_bar_sources)?;
-        same_epoch(header.connection_epoch, &self.base)?;
+        check_base(header.connection_epoch, &self.base)?;
         let mut bytes = self.base.encode(header, extensions)?;
         bytes[..4].copy_from_slice(&(LIMITS_BYTES as u32).to_le_bytes());
         bytes.extend(OPENINGS_AND_KEYS);
@@ -102,7 +106,7 @@ impl Limits {
         old[..4].copy_from_slice(&(shell_r20::LIMITS_BYTES as u32).to_le_bytes());
         let base = shell_r20::Limits::decode(&old, extensions)?;
         let epoch: [u8; 8] = std::array::from_fn(|i| bytes[8 + i]);
-        same_epoch(u64::from_le_bytes(epoch), &base)?;
+        check_base(u64::from_le_bytes(epoch), &base)?;
         Ok(Self {
             base,
             max_bar_sources,

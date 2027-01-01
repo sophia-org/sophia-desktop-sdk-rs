@@ -104,7 +104,7 @@ fn every_limits_row() {
         }
         count += 1;
     }
-    assert_eq!((count, taken), (48, 7));
+    assert_eq!((count, taken), (49, 7));
 }
 
 #[test]
@@ -127,10 +127,11 @@ fn no_other_extension_can_be_named() {
 fn the_encoder_refuses_what_the_decoder_does() {
     let good = Limits::decode(&file("pointer-granted"), TARGET_POINTER).unwrap();
     assert!(good.encode(HEADER, 0).is_err());
-    let edits: [fn(&mut Limits); 6] = [
+    let edits: [fn(&mut Limits); 7] = [
         |v| v.max_bar_sources = 0,
         |v| v.max_bar_sources = 4,
         |v| v.base.max_overlays = 1,
+        |v| v.base.base.max_panels_per_output = 0,
         |v| v.base.base.max_panels_per_output = 2,
         |v| v.base.base.max_candidate_targets = 129,
         |v| v.base.base.grant.connection_epoch = 6,
