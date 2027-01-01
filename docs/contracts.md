@@ -214,7 +214,8 @@ them together:
 - After the end a source with an open loan stays taken. `Client` does not know
   the loans, so the caller has to keep to that.
 
-It opens and sends nothing, and no connection uses it. Both SDKs run the same
+It opens and sends nothing. The trial connection below gives it its two files.
+Grants, `SP2D` and loans do not reach it from any connection. Both SDKs run the same
 123 joined rows and the same 177 cases of real bytes. One of them,
 `a-sixth-live-allocation`, is older than the rule of one popout and now ends at its
 fourth grant.
@@ -234,6 +235,12 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
   back. Revisions may skip, because a superseded publication is not read.
 - `Outputs` and the bindings arrive separately. Compare `facts_generation`
   before using them together.
+- Both files and their announcements go through `client::Client` before they are
+  delivered, so a contradiction ends the connection, also in a file that the
+  caller asked for. `may_ask_for_bar` says whether the newest announced files are
+  read and agree, and the binding is Bound.
+- Neither file names the pixel channel. The state has none here, so it would
+  refuse every `SP2D`.
 - At every other revision, an announcement of kind 9 ends the connection and the
   file is never opened.
 

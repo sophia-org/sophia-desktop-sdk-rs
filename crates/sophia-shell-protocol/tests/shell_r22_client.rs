@@ -73,7 +73,7 @@ fn loans() -> Loans {
 }
 
 fn new_client() -> Client {
-    Client::new(&limits(), CHANNEL).unwrap()
+    Client::new(&limits(), Some(CHANNEL)).unwrap()
 }
 
 fn joined<T: ToString>(items: impl Iterator<Item = T>) -> String {
@@ -205,7 +205,7 @@ fn go_through(table: &'static str) -> (usize, usize) {
                 content.max_allocations_total = total as u32;
                 content.max_allocations_per_output = per_output as u32;
                 content.max_popouts_per_output = popouts as u32;
-                client = Client::new(&limits, CHANNEL).unwrap();
+                client = Client::new(&limits, Some(CHANNEL)).unwrap();
                 continue;
             }
             "announced" => Some(client.announced(&data)),
@@ -376,7 +376,7 @@ fn arrive(cells: &[&str]) -> Result<Client, Ended> {
     let mut limits = limits();
     limits.max_bar_sources = sources.parse().unwrap();
     limits.base.max_overlays = overlay.parse().unwrap();
-    let mut client = Client::new(&limits, CHANNEL).unwrap();
+    let mut client = Client::new(&limits, Some(CHANNEL)).unwrap();
     let [highest_binding, highest_allocation] = numbers(highest)[..] else {
         panic!("{highest}")
     };
@@ -696,7 +696,7 @@ fn an_overlay_needs_the_bit_and_the_limit() {
         };
         let at = format!("{extensions:#x} {max_overlays}");
         let fresh = || {
-            let mut client = Client::new(&limits, CHANNEL).unwrap();
+            let mut client = Client::new(&limits, Some(CHANNEL)).unwrap();
             let (bar, role) = result("21.1/1.3/64x32/1/1", true);
             client.allocated(&bar, role).unwrap();
             client
@@ -714,6 +714,9 @@ fn an_overlay_needs_the_bit_and_the_limit() {
         let words = prefix.iter().chain(rows.iter().flatten());
         let record: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
         assert_eq!(fresh().discovered(&record).is_ok(), allowed, "{at}");
+        // Without a channel no record can be judged.
+        let mut client = Client::new(&limits, None).unwrap();
+        assert!(client.discovered(&record).is_err(), "{at}");
     }
     let file = with(1).encode(header, overlay).unwrap();
     assert!(shell_r20::Limits::decode(&file, 0).is_err());
@@ -721,6 +724,6 @@ fn an_overlay_needs_the_bit_and_the_limit() {
     for sources in [0, 4] {
         let mut limits = limits();
         limits.max_bar_sources = sources;
-        assert!(Client::new(&limits, CHANNEL).is_none());
+        assert!(Client::new(&limits, Some(CHANNEL)).is_none());
     }
 }

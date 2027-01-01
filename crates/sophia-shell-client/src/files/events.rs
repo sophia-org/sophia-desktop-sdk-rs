@@ -408,7 +408,7 @@ impl FileWire {
     }
 
     /// Whether a later same-feed announcement is already buffered.
-    fn superseded(&self, feed: ShellFileKind) -> bool {
+    pub(super) fn superseded(&self, feed: ShellFileKind) -> bool {
         let mut rest = &self.event_buf[..];
         while let Some(size) = complete_record(rest) {
             let record = &rest[..size];
@@ -718,6 +718,12 @@ impl FileWire {
         if sequence <= self.ack_ready {
             return Err(ShellClientError::Protocol("event sequence did not rise"));
         }
+        #[cfg(feature = "experimental-output-bindings")]
+        if let Some(bindings) = &mut self.bindings
+            && matches!(event, Event::Published(..))
+        {
+            bindings.announced(&record)?;
+        }
         #[cfg(feature = "experimental-panel-sheet")]
         if let Some(sheet) = &mut self.sheet {
             match &event {
@@ -998,6 +1004,10 @@ impl FileWire {
         }
         match (fetch.phase, reply) {
             (FetchPhase::Walk { .. }, Reply::Walk(qids)) if qids.len() == 1 => {
+                #[cfg(feature = "experimental-output-bindings")]
+                if let Some(bindings) = &mut self.bindings {
+                    bindings.opening(fetch.feed, fetch.qid);
+                }
                 let open = self.pipeline.lopen(fid, O_RDONLY)?;
                 self.object_fetch.as_mut().unwrap().phase = FetchPhase::Open { tag: open, fid };
             }
@@ -1090,6 +1100,11 @@ impl FileWire {
         let fetch = self.object_fetch.take().expect("a fetch is in flight");
         let result = self.decode_fetch(&fetch, inbox);
         if let Err(error) = result {
+            // What the state refused has ended it, whoever asked for the file.
+            #[cfg(feature = "experimental-output-bindings")]
+            if self.bindings.as_ref().is_some_and(|b| b.ended()) {
+                return Err(error);
+            }
             return self.record_fetch_failure(fetch, error);
         }
         Ok(())
@@ -1161,6 +1176,10 @@ impl FileWire {
                 ));
             }
         }
+        #[cfg(feature = "experimental-output-bindings")]
+        if let Some(bindings) = &mut self.bindings {
+            bindings.read(fetch.feed, &fetch.buf)?;
+        }
         let (generation, item) = match fetch.feed {
             ShellFileKind::Outputs => {
                 let value = decode_shell_file_outputs(&fetch.buf)?;
@@ -1211,9 +1230,12 @@ impl FileWire {
             ShellFileKind::OutputBindings => {
                 let bindings = self
                     .bindings
-                    .as_mut()
+                    .as_ref()
                     .ok_or(ShellClientError::MissingCapability)?;
-                let value = bindings.read(&fetch.buf, fetch.qid)?;
+                let value = sophia_shell_protocol::shell_r22::OutputBindings::decode(
+                    &fetch.buf,
+                    bindings.max_bar_sources,
+                )?;
                 (value.facts_generation, Inbound::OutputBindings(value))
             }
             // The encoded cap and row limit already bound the decoded size.

@@ -100,13 +100,15 @@ pub struct Client {
 
 impl Client {
     /// `limits` are those of the connection. `None` if they have no source or
-    /// more than three.
-    pub fn new(limits: &Limits, channel: u64) -> Option<Self> {
+    /// more than three. Without a `channel` every `SP2D` is foreign. The two
+    /// files do not need one.
+    pub fn new(limits: &Limits, channel: Option<u64>) -> Option<Self> {
         let content = limits.base.base.clone();
         let grant = content.grant;
         let connection = Connection {
             grant,
-            channel,
+            // No record can have channel 0.
+            channel: channel.unwrap_or(0),
             max_bar_sources: limits.max_bar_sources,
             // The bit can be selected and the overlay still not granted. The
             // decoder refuses a 1 here without the bit.
@@ -171,7 +173,9 @@ impl Client {
         })
     }
 
-    /// The file was opened at `qid`. Call it before the next event is handled.
+    /// The file is being opened and `qid` is the one expected. Call it when the
+    /// open is sent, because a newer announcement can cross it. If the open
+    /// fails or gives another qid, drop the pin.
     pub fn opened(&self, file: File, qid: u64) -> Pin {
         let feed = self.feeds[file as usize];
         Pin {

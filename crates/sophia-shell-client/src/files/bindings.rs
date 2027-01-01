@@ -7,25 +7,39 @@
 use super::FileWire;
 use crate::{ShellClientError as Error, ShellClientOptions, ShellConnection, wire::Inbound};
 use sophia_shell_protocol::{
-    ContentGrant, ContentLimits,
+    ContentLimits,
     shell_files::{ShellFileKind, ShellFileNegotiated},
-    shell_r22::{OutputBindings, selection},
+    shell_r22::{
+        OutputBindings,
+        client::{Client, Ended, File, Pin},
+        selection,
+    },
 };
 
 pub(super) use selection::REVISION;
 
 pub(super) struct Bindings {
-    grant: ContentGrant,
-    max_bar_sources: u32,
-    last: Option<Read>,
+    pub(super) max_bar_sources: u32,
+    client: Client,
+    /// Of the one file that is being fetched.
+    pin: Option<Pin>,
 }
 
-/// The newest publication that was read.
-#[derive(Clone, Copy)]
-struct Read {
-    qid: u64,
-    facts: u64,
-    revision: u64,
+fn file(feed: ShellFileKind) -> Option<File> {
+    match feed {
+        ShellFileKind::Outputs => Some(File::Outputs),
+        ShellFileKind::OutputBindings => Some(File::OutputBindings),
+        _ => None,
+    }
+}
+
+fn refused(ended: Ended) -> Error {
+    match ended {
+        Ended::Malformed(error) => error.into(),
+        Ended::Foreign => Error::Protocol("outputs or bindings from another grant"),
+        Ended::WentBack => Error::Protocol("outputs or bindings went back"),
+        Ended::Contradicts => Error::Protocol("outputs and bindings contradict"),
+    }
 }
 
 pub(super) fn offered(options: &ShellClientOptions) -> bool {
@@ -52,45 +66,58 @@ pub(super) fn validate_negotiated(
 }
 
 impl Bindings {
+    /// shortcut: no pixel channel is known here, so this state can judge no
+    /// `SP2D`. Pass the real one once the connection opens that channel.
     pub(super) fn new(limits: &[u8]) -> Result<(Self, ContentLimits), Error> {
         let limits = selection::Limits::decode(limits, 0)?;
+        let client = Client::new(&limits, None).ok_or(Error::Protocol("bar sources"))?;
         let state = Self {
-            grant: limits.base.base.grant,
             max_bar_sources: limits.max_bar_sources.into(),
-            last: None,
+            client,
+            pin: None,
         };
         Ok((state, limits.base.base))
     }
 
-    /// One whole file, opened at `qid`. A publication
-    /// that was superseded is never read, so revisions may skip but not fall.
-    pub(super) fn read(&mut self, file: &[u8], qid: u64) -> Result<OutputBindings, Error> {
-        let value = OutputBindings::decode(file, self.max_bar_sources)?;
-        if value.grant != self.grant {
-            return Err(Error::Protocol("output bindings from another grant"));
+    /// One whole `ObjectPublished` event, before anything else is done with it.
+    pub(super) fn announced(&mut self, event: &[u8]) -> Result<(), Error> {
+        self.client.announced(event).map_err(refused)
+    }
+
+    /// The open of `feed` is being sent, and `qid` is the one asked for.
+    pub(super) fn opening(&mut self, feed: ShellFileKind, qid: u64) {
+        self.pin = file(feed).map(|file| self.client.opened(file, qid));
+    }
+
+    /// The whole file behind that open, before it is delivered. Other feeds are
+    /// not judged here.
+    pub(super) fn read(&mut self, feed: ShellFileKind, bytes: &[u8]) -> Result<(), Error> {
+        if file(feed).is_none() {
+            return Ok(());
         }
-        let facts = value.facts_generation;
-        let revision = value.bindings_revision;
-        let follows = self.last.is_none_or(|last| {
-            if qid == last.qid {
-                (facts, revision) == (last.facts, last.revision)
-            } else {
-                facts >= last.facts && revision > last.revision
-            }
-        });
-        if !follows {
-            return Err(Error::Protocol("output bindings went back"));
-        }
-        self.last = Some(Read {
-            qid,
-            facts,
-            revision,
-        });
-        Ok(value)
+        let pin = self.pin.take().ok_or(Error::Protocol("no open to read"))?;
+        self.client.read(pin, bytes).map_err(refused)
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        self.client.ended().is_some()
     }
 }
 
 impl FileWire {
+    /// Events wait while a file is fetched. An announcement among them already
+    /// counts, although the state has not been told.
+    pub(crate) fn may_ask_for_bar(&self, binding_generation: u64) -> bool {
+        let waiting = |feed| self.superseded(feed);
+        !self.peer_closed()
+            && !waiting(ShellFileKind::Outputs)
+            && !waiting(ShellFileKind::OutputBindings)
+            && self
+                .bindings
+                .as_ref()
+                .is_some_and(|bindings| bindings.client.may_ask(binding_generation))
+    }
+
     /// Every other event belongs to a request that this connection cannot make.
     pub(super) fn check_bindings_event(&self, kind: ShellFileKind) -> Result<(), Error> {
         if self.bindings.is_some()
@@ -128,6 +155,13 @@ impl ShellClientOptions {
 }
 
 impl ShellConnection {
+    /// Whether a bar could be asked for on this binding now: the newest
+    /// announced `Outputs` and `OutputBindings` are read and agree, and the
+    /// binding is Bound. This connection cannot send the request yet.
+    pub fn may_ask_for_bar(&self, binding_generation: u64) -> bool {
+        self.wire.may_ask_for_bar(binding_generation)
+    }
+
     /// The newest `OutputBindings` not taken yet, without socket I/O. It may
     /// name other facts than the last `Outputs` taken: compare
     /// `facts_generation` before using the two together.
