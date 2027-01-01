@@ -354,6 +354,7 @@ impl FileWire {
                 | ShellFileKind::FrameStreamClosed
                 | ShellFileKind::FrameRefused
                 | ShellFileKind::FrameOutcome
+                | ShellFileKind::IndicatorActivationOutcome
         ) {
             return Ok(());
         }
@@ -386,7 +387,7 @@ impl ShellClientOptions {
     /// snapshots, lends pictures and shows them. It takes only the submissions
     /// that are made for it: [`ShellConnection::ask_for_allocation`],
     /// `open_stream`, `close_stream`, `commit_scene`, `retire_picture`,
-    /// `answer_input` and `acknowledge_pointer`.
+    /// `activate_indicator`, `answer_input` and `acknowledge_pointer`.
     pub const fn panel_outputs(handshake_timeout: std::time::Duration) -> Self {
         Self {
             minimum_revision: REVISION,
@@ -548,6 +549,27 @@ impl ShellConnection {
         }
         self.submit_input(|wire, transaction| {
             wire.encode_pointer_answer(transaction, event_id, disposition)
+        })
+    }
+
+    /// Asks the window manager for the action of the indicator that was clicked.
+    /// `take_pointer` gave its `Action`, and `snapshot_generation` names the set
+    /// that [`Self::take_indicators`] gave. None if the action is not held, as in
+    /// [`Self::answer_input`]. It stays held: answer it next, as any other.
+    /// [`Self::take_indicator_activation_outcome`] tells how it went, by the
+    /// same event. Ask once: Session finds a second one stale.
+    ///
+    /// # Errors
+    /// A closed connection, a full queue, generation 0, or an action that is not
+    /// a click. Nothing is sent.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn activate_indicator(
+        &mut self,
+        event_id: u64,
+        snapshot_generation: u64,
+    ) -> Result<Option<Ticket>, Error> {
+        self.submit_input(|wire, transaction| {
+            wire.encode_indicator_click(transaction, event_id, snapshot_generation)
         })
     }
 

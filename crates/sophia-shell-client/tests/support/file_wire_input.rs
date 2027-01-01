@@ -147,6 +147,70 @@ fn a_click_is_answered_while_a_loan_is_held() {
 }
 
 #[test]
+fn a_click_on_an_indicator_asks_for_its_action() {
+    let mut desk = Desk::presented(false);
+    publish(
+        &mut desk.peer,
+        "indicators",
+        90,
+        indicators_object(EPOCH, 4),
+        4096,
+    );
+    let event = desk.peer.published(ShellFileKind::Indicators, 4, 90);
+    desk.peer.push(event);
+    desk.pass();
+    let (_, set) = desk.connection.take_indicators().unwrap().unwrap();
+    let shown = &set.indicators[0];
+    let mut at = place(shown.output.raw(), 2);
+    (at.target_id, at.action_id) = (shown.indicator, shown.action);
+    desk.act(4, 1, at);
+    desk.hears();
+    assert!(desk.connection.activate_indicator(4, 0).is_err());
+    assert_eq!(desk.connection.activate_indicator(5, 4), Ok(None));
+    let ticket = desk.connection.activate_indicator(4, set.generation);
+    let record = desk.taken(ticket.unwrap().unwrap());
+    let sent = decode_shell_file_indicator_activate(&record).unwrap();
+    let activation = ShellIndicatorActivation {
+        connection_epoch: EPOCH,
+        snapshot_generation: 4,
+        output: OutputId::from_raw(2),
+        indicator: 3,
+        action: 5,
+        event_id: 4,
+    };
+    assert_eq!(sent.activation, activation);
+    // The click is still held, and its answer has the next number.
+    let ticket = desk.connection.answer_input(4, 1).unwrap().unwrap();
+    let (transaction, ack) = answer_in(&desk.taken(ticket));
+    assert_eq!((ack.event_id, ack.disposition), (4, 1));
+    assert_eq!(transaction, sent.transaction.raw() + 1);
+    assert_eq!(desk.connection.activate_indicator(4, 4), Ok(None));
+
+    let outcome = ShellIndicatorActivationOutcome {
+        connection_epoch: EPOCH,
+        snapshot_generation: 4,
+        event_id: 4,
+        status: ShellIndicatorActivationStatus::Accepted,
+        reason: 0,
+    };
+    let header = ShellFileHeader {
+        sequence: desk.peer.take_sequence(),
+        ..object_header(ShellFileKind::IndicatorActivationOutcome, EPOCH)
+    };
+    let value = ShellFileIndicatorActivationOutcome {
+        transaction: sent.transaction,
+        outcome,
+    };
+    let event = encode_shell_file_indicator_activation_outcome(header, &value).unwrap();
+    desk.peer.push(event);
+    desk.pass();
+    assert_eq!(
+        desk.connection.take_indicator_activation_outcome(),
+        Ok(Some((sent.transaction, outcome)))
+    );
+}
+
+#[test]
 fn an_answer_waits_its_turn_and_new_work_waits_for_it() {
     let mut desk = Desk::presented(false);
     desk.act(4, 1, place(1, 1));

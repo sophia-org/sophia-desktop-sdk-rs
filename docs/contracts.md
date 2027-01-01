@@ -304,6 +304,9 @@ programs need the feature `experimental-output-bindings`.
 `panel_outputs` offers the base and `panel_outputs_pointer` adds `TARGET_POINTER`.
 `take_pointer` delivers every `Action` and pointer record of either profile.
 `answer_input` and `acknowledge_pointer` send the acks.
+For a click on an indicator call `activate_indicator` with the event and the
+generation from `take_indicators`, then `answer_input`. The result comes from
+`take_indicator_activation_outcome`. It has only run against a scripted Session.
 
 - An input is judged when it arrives. It ends the connection if it names a
   candidate that was never sent, an allocation that was never granted, or an
@@ -368,7 +371,7 @@ also ran in the other two pairings and with two equal sizes.
 | an output moves | m15 | the same | `2060e61c7e699f9da52b217d7409be68f535b001` |
 
 - The client requires `0x430040781`, or `0x470040781` with `TARGET_POINTER`. Session
-  answered `0x430040783` and `0x470040783`, which adds `CONTENT_DISCRETE_INPUT`.
+  answered `0x430040783` and `0x470040783`, which adds `WORK_AREA_RESERVATION`.
   Both ran in every row. No run sent hover, press, drag or steps.
 - m01 ran with two sources, and its golden row has three. m07 ran with bars 24 thick,
   and its golden row has 26.
