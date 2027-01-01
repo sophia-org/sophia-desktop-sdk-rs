@@ -628,6 +628,11 @@ impl Peer {
         self.event_image(ShellFileKind::Submitted, &body)
     }
 
+    /// Whether this is draft revision 22, where a bar has frame streams.
+    pub fn frames(&self) -> bool {
+        self.profile.revision == 22
+    }
+
     pub fn submitted(&mut self, submission_id: u64, candidate_kind: ShellFileKind) -> Vec<u8> {
         let body = encode_shell_file_submitted_body_at_revision(
             ShellFileSubmitted {

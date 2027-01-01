@@ -329,6 +329,9 @@ pub struct Live {
     pub resource: ContentResourceId,
     /// Of the offer, and not of what the source is bound to now.
     pub binding_generation: u64,
+    pub allocation: ContentAllocationId,
+    /// Of the offer. The newest picture has the highest.
+    pub number: u64,
 }
 
 /// The answer to the write of an offer.
@@ -359,8 +362,8 @@ struct Known {
     target: Target,
     /// The last generation that Session accepted.
     resource: ContentResourceId,
-    /// The binding of the picture, while it is live.
-    live: Option<u64>,
+    /// The binding, allocation and offer number of the picture, while it is live.
+    live: Option<(u64, ContentAllocationId, u64)>,
 }
 
 /// The index of a source, and a role on it.
@@ -437,6 +440,11 @@ impl Loans {
             .iter()
             .filter(move |known| known.target.0 + 1 == source as usize)
             .filter_map(Known::live)
+    }
+
+    /// Every live picture, in the order of their ids.
+    pub fn pictures(&self) -> impl Iterator<Item = Live> {
+        self.known.iter().filter_map(Known::live)
     }
 
     /// Whether Session may still use the popout's destinations. They are one
@@ -721,7 +729,7 @@ impl Loans {
         if !r.cancelled {
             for known in &mut self.known {
                 if known.resource == offer.resource {
-                    known.live = Some(offer.binding_generation);
+                    known.live = Some((offer.binding_generation, offer.allocation, offer.number));
                 }
             }
         }
@@ -750,9 +758,12 @@ impl Loans {
 
 impl Known {
     fn live(&self) -> Option<Live> {
-        self.live.map(|binding_generation| Live {
-            resource: self.resource,
-            binding_generation,
-        })
+        self.live
+            .map(|(binding_generation, allocation, number)| Live {
+                resource: self.resource,
+                binding_generation,
+                allocation,
+                number,
+            })
     }
 }

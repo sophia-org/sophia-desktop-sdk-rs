@@ -1,10 +1,11 @@
 //! Draft shell revision 22 on a live connection, as far as it goes: the
 //! `OutputBindings` object is announced, fetched and delivered, allocations are
-//! asked for and granted, `SP2D` is read after both, and pictures are lent. No
-//! Sophia host offers the revision yet, and nothing falls back to an older one.
+//! asked for and granted, `SP2D` is read after both, and pictures are lent and
+//! shown. No Sophia host offers the revision yet, and nothing falls back to an
+//! older one.
 //!
-//! shortcut: no picture is shown. Allow the other submissions once the streams
-//! of each binding are joined.
+//! shortcut: no input reaches the client, because `TARGET_POINTER` cannot be
+//! offered. Allow it and its answers once the pointer records are joined.
 use super::{FileWire, O_RDWR, QueuedKind, opening::Opening};
 use crate::{
     ShellClientError as Error, ShellClientOptions, ShellConnection, Ticket, wire::Inbound,
@@ -22,6 +23,13 @@ use sophia_shell_protocol::{
     },
 };
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use sophia_shell_protocol::{
+    TransactionId,
+    shell_files::{ShellFileHeader, ShellFrameRecord},
+    shell_r22::discovery::TargetRole,
+};
+
 pub(super) use selection::REVISION;
 
 pub(super) struct Bindings {
@@ -29,6 +37,8 @@ pub(super) struct Bindings {
     pub(super) client: Client,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub(super) lending: super::lending::Lending,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    streams: super::streams::Streams,
     /// Of the one file that is being fetched, with the qid asked for.
     pin: Option<(u64, Pin)>,
     /// The qid of the last `OutputBindings` read.
@@ -98,6 +108,8 @@ impl Bindings {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             lending: super::lending::Lending::new(&limits, channel)
                 .ok_or(Error::Protocol("resource limits"))?,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            streams: super::streams::Streams::new(&limits),
             pin: None,
             read: None,
             due: false,
@@ -133,7 +145,11 @@ impl Bindings {
     /// One whole `AllocationResult` event, before it is delivered.
     pub(super) fn answered(&mut self, event: &[u8]) -> Result<(), Error> {
         let (result, _) = self.client.answered(event).map_err(refused)?;
-        self.due |= result.status == 1;
+        if result.status == 1 {
+            self.due = true;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            self.streams.granted(&self.client, &result);
+        }
         Ok(())
     }
 
@@ -144,6 +160,22 @@ impl Bindings {
         {
             self.client.refused(request.allocation_request_id);
         }
+        // Every other record here begins with its transaction.
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if let Some((head, _)) = record.split_first_chunk::<40>() {
+            let transaction = u64::from_le_bytes(*head.last_chunk().unwrap_or(&[0; 8]));
+            let kinds = [
+                ShellFileKind::FrameStreamOpen,
+                ShellFileKind::FrameStreamClose,
+                ShellFileKind::FrameCommit,
+                ShellFileKind::ResourceRetire,
+            ];
+            let of = |kind: &ShellFileKind| head[6..8] == (*kind as u16).to_le_bytes();
+            if let Some(kind) = kinds.into_iter().find(of) {
+                self.streams
+                    .not_taken(kind, TransactionId::from_raw(transaction));
+            }
+        }
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -152,6 +184,40 @@ impl Bindings {
             Pull::Open(fid) | Pull::Reading(fid, _) => Some(fid),
             Pull::Closed | Pull::Opening(_) => None,
         }
+    }
+
+    /// One whole event about a resource.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn resource(&mut self, event: &[u8], sequence: u64) -> Result<(), Error> {
+        if let Some(returned) = self.lending.event(event, sequence)? {
+            self.streams.returned(returned);
+        }
+        Ok(())
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn frame(&mut self, record: &ShellFrameRecord) -> Result<(), Error> {
+        if !self.streams.event(&self.lending.loans, record) {
+            return Err(Error::Protocol("frame event that answers nothing"));
+        }
+        Ok(())
+    }
+
+    /// The commit after this change would have to replace a popout's picture too.
+    fn shows_popout(&self, want: Want) -> bool {
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if let Want::Change(id) = want
+            && let Some(held) = self
+                .client
+                .held()
+                .iter()
+                .find(|held| held.allocation.id == id)
+        {
+            return held.role == TargetRole::Bar
+                && self.streams.shows_popout(held.binding_generation);
+        }
+        let _ = want;
+        false
     }
 
     /// Session still uses the one pair of destinations for popouts.
@@ -250,11 +316,16 @@ impl FileWire {
 
     /// Every other event belongs to a request that this connection cannot make.
     pub(super) fn check_bindings_event(&self, kind: ShellFileKind) -> Result<(), Error> {
-        // Judged by the loans.
+        // Judged by the loans and the streams.
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         if matches!(
             kind,
-            ShellFileKind::ResourceStatus | ShellFileKind::ResourceReleased
+            ShellFileKind::ResourceStatus
+                | ShellFileKind::ResourceReleased
+                | ShellFileKind::FrameStreamOpened
+                | ShellFileKind::FrameStreamClosed
+                | ShellFileKind::FrameRefused
+                | ShellFileKind::FrameOutcome
         ) {
             return Ok(());
         }
@@ -284,8 +355,9 @@ impl ShellClientOptions {
     /// Exact draft revision 22 offer for a protected bar on several outputs,
     /// with no optional extension. Use [`ShellConnection::from_attached`]:
     /// [`Connecting`](crate::Connecting) refuses it. The connection reads
-    /// snapshots and lends pictures, and [`ShellConnection::ask_for_allocation`]
-    /// is the only submission it takes.
+    /// snapshots, lends pictures and shows them. It takes only the submissions
+    /// that are made for it: [`ShellConnection::ask_for_allocation`],
+    /// `open_stream`, `close_stream`, `commit_scene` and `retire_picture`.
     pub const fn panel_outputs(handshake_timeout: std::time::Duration) -> Self {
         Self {
             minimum_revision: REVISION,
@@ -327,7 +399,10 @@ impl ShellConnection {
         let draft = match bindings.client.draft(ask) {
             Err(NotAsked::Malformed(error)) => return Err(error.into()),
             _ if busy => return Err(Error::QueueSaturated),
-            Ok(draft) if !(matches!(ask.want, Want::Popout(_)) && bindings.popout_in_use()) => {
+            Ok(draft)
+                if !(matches!(ask.want, Want::Popout(_)) && bindings.popout_in_use()
+                    || bindings.shows_popout(ask.want)) =>
+            {
                 draft
             }
             _ => {
@@ -348,6 +423,94 @@ impl ShellConnection {
             bindings.client.asked(&draft);
         }
         Ok((id, ticket))
+    }
+
+    /// Opens the frame stream of the bar on this binding. What answers it, and
+    /// every later event of a stream, comes from `take_frame`, where
+    /// `facts_generation` holds the binding generation.
+    ///
+    /// # Errors
+    /// `QueueSaturated` while a submission is under way. `InvalidArgument` if the
+    /// binding is not Bound, has no bar, its last stream is not drained, or
+    /// Session has not returned what the binding before it showed.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn open_stream(&mut self, binding_generation: u64) -> Result<Ticket, Error> {
+        self.submit_bound(ShellFileKind::FrameStreamOpen, false, |bindings, header| {
+            let (streams, client) = (&mut bindings.streams, &bindings.client);
+            streams.open(header, client, binding_generation)
+        })
+    }
+
+    /// Closes the stream of this binding. It may wait in the queue. A commit in
+    /// flight still gets its answer.
+    ///
+    /// # Errors
+    /// `InvalidArgument` if no stream is open there, or it is closing.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn close_stream(&mut self, binding_generation: u64) -> Result<Ticket, Error> {
+        self.submit_bound(ShellFileKind::FrameStreamClose, true, |bindings, header| {
+            bindings.streams.close(header, binding_generation)
+        })
+    }
+
+    /// Shows the newest accepted picture of a bar or its popout, lets the popout
+    /// go, or changes the input targets only. The picture that is replaced is
+    /// retired with it.
+    ///
+    /// # Errors
+    /// `QueueSaturated` while a submission is under way. `InvalidArgument` if the
+    /// stream has no credit, there is no new picture, or what would stay is not
+    /// of an allocation that is held. Another error for values that Limits or
+    /// the grant do not allow.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn commit_scene(&mut self, scene: &super::streams::Scene) -> Result<Ticket, Error> {
+        self.submit_bound(ShellFileKind::FrameCommit, false, |bindings, header| {
+            let (streams, loans) = (&mut bindings.streams, &bindings.lending.loans);
+            streams.commit(header, &bindings.client, loans, scene)
+        })
+    }
+
+    /// Gives back an accepted picture that is not shown. It may wait in the
+    /// queue. Its name is free after the `ResourceReleased`.
+    ///
+    /// # Errors
+    /// `InvalidArgument` if the picture is shown, in flight or not held.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn retire_picture(&mut self, resource_id: u64) -> Result<Ticket, Error> {
+        self.submit_bound(ShellFileKind::ResourceRetire, true, |bindings, header| {
+            bindings
+                .streams
+                .retire(header, &bindings.lending.loans, resource_id)
+        })
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    fn submit_bound(
+        &mut self,
+        kind: ShellFileKind,
+        may_wait: bool,
+        make: impl FnOnce(&mut Bindings, ShellFileHeader) -> Result<Vec<u8>, NotAsked>,
+    ) -> Result<Ticket, Error> {
+        let wire = &mut self.wire;
+        wire.io_interest()?;
+        if wire.bindings.is_some() && !may_wait && !wire.lane_is_free() {
+            return Err(Error::QueueSaturated);
+        }
+        let header = wire.next_header(kind);
+        let bindings = wire.bindings.as_mut().ok_or(Error::UnsupportedOnWire)?;
+        let bytes = make(bindings, header).map_err(|error| match error {
+            NotAsked::NotNow => Error::InvalidArgument("frame request not allowed now"),
+            NotAsked::Malformed(error) => error.into(),
+        })?;
+        wire.cancel_encoded();
+        wire.staged.push(QueuedKind::Record);
+        let admission = self.admit_units(vec![bytes.clone()], true);
+        if admission.is_err()
+            && let Some(bindings) = &mut self.wire.bindings
+        {
+            bindings.not_taken(&bytes);
+        }
+        Ok(admission?.first)
     }
 
     /// The newest `OutputBindings` not taken yet, without socket I/O. It may

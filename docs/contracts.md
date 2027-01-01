@@ -261,8 +261,8 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
 `ask_for_allocation` sends one request, and the result is delivered by
 `take_content`. A new bar, a popout or a change must be the next record to go. A
 release may wait in the queue. A refused submit owes no result. Each grant causes
-one more read of `SP2D`. Every other submission fails with `UnsupportedOnWire`, so
-no picture is shown yet.
+one more read of `SP2D`. Only this call and the four for frames below send
+anything. Those of older revisions are refused.
 
 `ExclusivePanel::inherit_sources` maps the sources of the launch from
 `SOPHIA_PIXEL_SOURCE_FDS`, all or none. `give_pixel_sources` takes as many as
@@ -279,8 +279,25 @@ Limits names. `paint_pixels` lends the source of one bar or popout,
 - No popout can be asked for until the last picture of the one before it is
   released.
 
-The client cannot offer `TARGET_POINTER` here, and no connection uses the frame
-code. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
+`open_stream`, `commit_scene`, `close_stream` and `retire_picture` show the
+accepted pictures. Each binding has its own frame stream, with its own credit.
+`take_frame` delivers the answers, and its `facts_generation` is the binding.
+
+- The SDK picks stream ids, candidate generations and transactions. Each is one
+  rising series of the connection, and a refused submit uses its numbers up.
+- A commit changes one picture at most: the bar, the popout, or the popout goes.
+  It takes the newest accepted picture and retires the one it replaces. The first
+  commit of a binding shows the bar alone.
+- What is shown belongs to the binding. A bar that changes needs a new stream,
+  which goes on from the last picture. A new binding waits until the
+  pictures of the old one are returned. It cannot change while its popout is shown.
+- A popout that has ended stays on screen until a commit without it.
+- Open and commit must be the next record to go. Close and retire may queue.
+- A frame event must repeat every number of what it answers, or the connection
+  ends. An event of one binding never changes another.
+
+Both SDKs replay the same 1610 stream steps. The client cannot offer
+`TARGET_POINTER` here. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
 object records and 114 allocation records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records

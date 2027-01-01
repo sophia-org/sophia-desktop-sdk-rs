@@ -743,8 +743,10 @@ impl FileWire {
                 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                 Event::ResourceStatus(..)
                 | Event::Inbound(Inbound::Content(_, ShellContentRecord::ResourceReleased(_))) => {
-                    bindings.lending.event(&record, sequence)?;
+                    bindings.resource(&record, sequence)?;
                 }
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                Event::Inbound(Inbound::Frame(frame)) => bindings.frame(frame)?,
                 _ => {}
             }
         }

@@ -148,6 +148,18 @@ impl Client {
             })
     }
 
+    /// The allocations that are granted and not over.
+    pub fn held(&self) -> &[Held] {
+        &self.held
+    }
+
+    /// The row of this binding in the last `OutputBindings`, if it is there.
+    pub fn binding(&self, generation: u64) -> Option<&OutputBinding> {
+        let of =
+            |row: &&OutputBinding| row.state.held().is_some_and(|(held, _)| held == generation);
+        self.bindings.rows.iter().find(of)
+    }
+
     pub fn ended(&self) -> Option<&Ended> {
         self.ended.as_ref()
     }

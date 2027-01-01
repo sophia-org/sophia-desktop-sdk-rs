@@ -52,7 +52,7 @@ struct Source {
 }
 
 pub(super) struct Lending {
-    loans: Loans,
+    pub(super) loans: Loans,
     sources: Vec<Source>,
     write: Option<(Tag, u64)>,
 }
@@ -121,22 +121,31 @@ impl Lending {
     }
 
     /// One whole event about a resource, with the next sequence of the journal.
-    pub(super) fn event(&mut self, event: &[u8], sequence: u64) -> Result<(), Error> {
+    /// Gives the picture that Session has returned.
+    pub(super) fn event(
+        &mut self,
+        event: &[u8],
+        sequence: u64,
+    ) -> Result<Option<ContentResourceId>, Error> {
         let numbers = (1..=self.sources.len() as u32).map(|source| self.loans.loan(source));
         let open: Vec<_> = numbers
             .map(|loan| loan.map(|loan| loan.offer.number))
             .collect();
-        if let Progress::Settled { offer, cancelled } = self.loans.event(event, sequence)?
-            && let Some(at) = open.iter().position(|number| *number == Some(offer.number))
-        {
-            let end = if cancelled {
-                LoanEnd::Cancelled
-            } else {
-                LoanEnd::Accepted
-            };
-            self.end(at as u32 + 1, &offer, end);
-        }
-        Ok(())
+        Ok(match self.loans.event(event, sequence)? {
+            Progress::Noted => None,
+            Progress::Released(live) => Some(live.resource),
+            Progress::Settled { offer, cancelled } => {
+                let end = if cancelled {
+                    LoanEnd::Cancelled
+                } else {
+                    LoanEnd::Accepted
+                };
+                if let Some(at) = open.iter().position(|number| *number == Some(offer.number)) {
+                    self.end(at as u32 + 1, &offer, end);
+                }
+                None
+            }
+        })
     }
 
     fn take_end(&mut self) -> Option<EndedLoan> {

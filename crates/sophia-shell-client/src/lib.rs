@@ -38,7 +38,10 @@ pub use files::image_adapter::{
     target_arch = "x86_64",
     feature = "experimental-output-bindings"
 ))]
-pub use files::lending::{EndedLoan, LoanEnd};
+pub use files::{
+    lending::{EndedLoan, LoanEnd},
+    streams::{Change, Scene},
+};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]
 pub use native_lifecycle::{PullBindError, PullRebind};
 #[cfg(all(target_os = "linux", target_arch = "x86_64", feature = "panel-pull"))]

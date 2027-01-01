@@ -478,3 +478,6 @@ fn a_loan_that_goes_wrong_ends_the_connection() {
         assert!(desk.connection.paint_pixels(22).is_err(), "{name}");
     }
 }
+
+#[path = "file_wire_streams.rs"]
+mod streams;

@@ -218,7 +218,13 @@ fn staged(peer: &Peer, held: &Held) -> (u64, ShellFileKind) {
         submit.candidate_bytes as usize,
         "exact length"
     );
-    let header = decode_shell_file_record_at_revision(record, ShellFileClass::Candidate, 10)
+    // The frame records came later.
+    let revision = if peer.frames() {
+        SHELL_FRAME_REVISION
+    } else {
+        10
+    };
+    let header = decode_shell_file_record_at_revision(record, ShellFileClass::Candidate, revision)
         .unwrap()
         .header;
     assert_eq!(header.submission_id, submit.submission_id);
