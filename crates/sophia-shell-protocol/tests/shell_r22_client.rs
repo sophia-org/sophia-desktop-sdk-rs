@@ -4,8 +4,9 @@
 #![cfg(feature = "experimental-shell-r22")]
 use sophia_shell_protocol::shell_files::*;
 use sophia_shell_protocol::shell_r22::{
-    BindingState, OutputBinding, OutputBindings, allocation,
-    client::{Client, Ended, File, Pin},
+    BindingState, OutputBinding, OutputBindings,
+    allocation::{self, encode_request},
+    client::{Ask, Client, Ended, File, NotAsked, Pin, Want},
     discovery::{TargetRole, decode},
     loans::{Loans, Progress, Written},
     matching::Row,
@@ -723,4 +724,112 @@ fn an_overlay_needs_the_bit_and_the_limit() {
         limits.max_bar_sources = sources;
         assert!(Client::new(&limits, CHANNEL).is_none());
     }
+}
+
+/// The shared table of requests and results. Every request is compared whole.
+#[test]
+fn each_result_answers_its_request() {
+    let table = include_str!("fixtures/shell_r22_requests.tsv");
+    let (mut client, mut pin, mut steps, mut cases) = (new_client(), None, 0, 0);
+    let lines: Vec<_> = table
+        .lines()
+        .filter(|line| !line.starts_with('#'))
+        .collect();
+    for (row, line) in lines.iter().enumerate() {
+        let cells: Vec<_> = line.split('\t').collect();
+        let [name, action, args, hex, answer] = cells[..] else {
+            panic!("{line}")
+        };
+        let at = format!("{name}: {action} {args}");
+        let data = if hex == "-" { vec![] } else { bytes(hex) };
+        // Margins are signed.
+        let n: Vec<i64> = args.split(' ').filter_map(|n| n.parse().ok()).collect();
+        steps += 1;
+        let ended = match action {
+            "negotiated" => {
+                let mut limits = limits();
+                limits.max_bar_sources = 2;
+                let content = &mut limits.base.base;
+                content.max_allocations_total = 16;
+                content.max_allocations_per_output = 4;
+                content.max_pending_allocation_requests = n[0] as u32;
+                (content.max_width_px, content.max_height_px) = (n[1] as u32, n[2] as u32);
+                content.max_resource_bytes = n[3] as u64;
+                content.max_popout_extent_px = n[4] as u32;
+                content.max_margin_logical = n[5] as u32;
+                content.max_popouts_per_output = n[6] as u32;
+                client = Client::new(&limits, CHANNEL).unwrap();
+                cases += 1;
+                continue;
+            }
+            "announced" => client.announced(&data).err(),
+            "opened" => {
+                // The read, which comes next for this file, has the qid.
+                let read = format!("read\t{args} ");
+                let next = lines[row..].iter().find_map(|line| line.split_once(&read));
+                let (qid, _) = next.unwrap().1.split_once('\t').unwrap();
+                let file = [File::Outputs, File::OutputBindings][n[0] as usize - 1];
+                pin = Some(client.opened(file, qid.parse().unwrap()));
+                None
+            }
+            "read" => client.read(pin.take().unwrap(), &data).err(),
+            "refused" => {
+                client.refused(n[0] as u64);
+                None
+            }
+            "result" => client.answered(&data).err(),
+            "ask" => {
+                let (operation, role) = (n[1], n[2]);
+                let ask = Ask {
+                    transaction: TransactionId::from_raw(n[0] as u64),
+                    want: match (operation, role) {
+                        (1, 1) => Want::Bar(n[4] as u64),
+                        (1, 2) => Want::Popout(n[6] as u64),
+                        (2, _) => Want::Change(n[5] as u64),
+                        (3, _) => Want::Release(n[5] as u64),
+                        // `Want` has no such operation or role.
+                        _ => {
+                            assert_eq!(answer, "bad", "{at}");
+                            continue;
+                        }
+                    },
+                    edge: n[3] as u16,
+                    parent_presentation_epoch: n[7] as u64,
+                    anchor: ContentPixelRect {
+                        x: n[8] as i32,
+                        y: n[9] as i32,
+                        width: n[10] as u32,
+                        height: n[11] as u32,
+                    },
+                    width: n[12] as u32,
+                    height: n[13] as u32,
+                    margins: ContentMargins {
+                        top: n[14] as i16,
+                        right: n[15] as i16,
+                        bottom: n[16] as i16,
+                        left: n[17] as i16,
+                    },
+                };
+                let found = match client.draft(&ask) {
+                    Ok(draft) => {
+                        client.asked(&draft);
+                        let mut header = header(ShellFileKind::AllocationRequest);
+                        (header.submission_id, header.sequence) = (1, 0);
+                        let mut sent = encode_request(header, &draft).unwrap();
+                        sent[16..24].fill(0);
+                        assert_eq!(sent, data, "{at}");
+                        "sent"
+                    }
+                    Err(NotAsked::NotNow) => "no",
+                    Err(NotAsked::Malformed(_)) => "bad",
+                };
+                assert_eq!(found, answer, "{at}");
+                continue;
+            }
+            _ => panic!("{at}"),
+        };
+        assert_eq!(if ended.is_some() { "end" } else { "ok" }, answer, "{at}");
+        assert_eq!(ended.as_ref(), client.ended(), "{at}");
+    }
+    assert_eq!((cases, steps), (111, 1211));
 }

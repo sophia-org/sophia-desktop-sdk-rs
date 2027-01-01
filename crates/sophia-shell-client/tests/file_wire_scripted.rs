@@ -211,7 +211,7 @@ fn submit(connection: &mut ShellConnection, peer: &mut Peer) -> Held {
 /// the record staged in `transaction` just before it.
 fn staged(peer: &Peer, held: &Held) -> (u64, ShellFileKind) {
     let submit = decode_shell_file_submit(&held.data).unwrap();
-    assert_eq!(submit.connection_epoch, EPOCH);
+    assert_eq!(submit.connection_epoch, peer.epoch());
     let record = peer.transactions.last().expect("a staged record");
     assert_eq!(
         record.len(),

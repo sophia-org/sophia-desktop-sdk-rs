@@ -547,6 +547,10 @@ impl Peer {
         self.walks.iter().filter(|walked| *walked == name).count()
     }
 
+    pub fn epoch(&self) -> u64 {
+        self.profile.epoch()
+    }
+
     /// The sequence the next event will carry.
     pub fn next_sequence(&self) -> u64 {
         self.next_sequence

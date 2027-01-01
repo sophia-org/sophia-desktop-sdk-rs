@@ -631,6 +631,13 @@ impl FileWire {
                 ShellContentRecord::AdmissionRefused(decode_shell_file_refused(record)?),
             )),
             ShellFileKind::AllocationResult => {
+                #[cfg(feature = "experimental-output-bindings")]
+                let value = if self.bindings.is_some() {
+                    sophia_shell_protocol::shell_r22::allocation::decode_result(record)?.value
+                } else {
+                    decode_shell_file_allocation_result(record)?
+                };
+                #[cfg(not(feature = "experimental-output-bindings"))]
                 let value = decode_shell_file_allocation_result(record)?;
                 Event::Inbound(Inbound::Content(value.transaction, value.record))
             }
@@ -719,10 +726,14 @@ impl FileWire {
             return Err(ShellClientError::Protocol("event sequence did not rise"));
         }
         #[cfg(feature = "experimental-output-bindings")]
-        if let Some(bindings) = &mut self.bindings
-            && matches!(event, Event::Published(..))
-        {
-            bindings.announced(&record)?;
+        if let Some(bindings) = &mut self.bindings {
+            match &event {
+                Event::Published(..) => bindings.announced(&record)?,
+                Event::Inbound(Inbound::Content(_, ShellContentRecord::AllocationResult(_))) => {
+                    bindings.answered(&record)?;
+                }
+                _ => {}
+            }
         }
         #[cfg(feature = "experimental-panel-sheet")]
         if let Some(sheet) = &mut self.sheet {

@@ -198,10 +198,14 @@ impl FileWire {
     /// Settles the current unit: records its custody and releases it from
     /// the front of the outbox.
     pub(super) fn settle_current(&mut self, custody: Custody) {
-        let ticket = match self.current.take() {
-            Some(Current::Submission { ticket, .. }) => ticket,
+        let (ticket, _record) = match self.current.take() {
+            Some(Current::Submission { ticket, bytes, .. }) => (ticket, bytes),
             None => return,
         };
+        #[cfg(feature = "experimental-output-bindings")]
+        if let (Custody::Refused(_), Some(bindings)) = (custody, &mut self.bindings) {
+            bindings.not_taken(&_record);
+        }
         self.custody.push((ticket, custody));
         self.retire += 1;
     }

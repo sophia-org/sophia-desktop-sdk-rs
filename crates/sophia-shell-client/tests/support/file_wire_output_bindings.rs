@@ -3,7 +3,11 @@
 use super::*;
 use sophia_9p_client::pipeline::{Pipeline, PipelineLimits};
 use sophia_shell_client::Connecting;
-use sophia_shell_protocol::shell_r22::{BindingState::*, *};
+use sophia_shell_protocol::shell_r22::{
+    BindingState::*,
+    client::{Ask, Want},
+    *,
+};
 
 const EPOCH: u64 = 17;
 const GRANT: ContentGrant = ContentGrant {
@@ -313,7 +317,7 @@ fn only_the_exact_answer_opens_the_connection() {
     assert!(connection.is_err());
 }
 
-/// The client has no request of this revision yet, so it sends none.
+/// Nothing can be drawn yet, so only allocations are asked for.
 #[test]
 fn the_connection_reads_only() {
     let (mut connection, mut peer) = open();
@@ -916,4 +920,346 @@ fn a_file_that_the_caller_asked_for_ends_the_connection_too() {
     assert!(!matches!(connection.take_content(), Ok(Some(_))));
     assert_eq!(asks(&connection), []);
     assert!(peer.transactions.is_empty());
+}
+
+// ---- requests and results. The C SDK runs the same sequences. ----
+
+/// Both outputs have a Bound binding, 1 and 2, and `SP2D` is read.
+fn two_bindings() -> (ShellConnection, Peer) {
+    let (mut connection, mut peer) = open_shared();
+    outputs_read(&mut connection, &mut peer);
+    serve(&mut peer, NODE, 0x902, "bindings-2");
+    announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x902);
+    take(&mut connection, &mut peer);
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!(asks(&connection), [1, 2]);
+    assert_eq!(peer.discovery_reads.len(), 1);
+    (connection, peer)
+}
+
+fn want(transaction: u64, want: Want) -> Ask {
+    let (anchor, parent_presentation_epoch) = match want {
+        Want::Popout(_) => (
+            ContentPixelRect {
+                x: 3,
+                y: 4,
+                width: 48,
+                height: 20,
+            },
+            5,
+        ),
+        _ => (ContentPixelRect::default(), 0),
+    };
+    Ask {
+        transaction: tx(transaction),
+        want,
+        edge: 1,
+        margins: ContentMargins::default(),
+        width: 320,
+        height: 24,
+        anchor,
+        parent_presentation_epoch,
+    }
+}
+
+type Sent = (ContentAllocationRequest, TransactionId, u64);
+
+/// The request goes out and Session takes it.
+fn asked(connection: &mut ShellConnection, peer: &mut Peer, ask: &Ask) -> Sent {
+    let (id, ticket) = connection.ask_for_allocation(ask).unwrap();
+    let record = allocation::decode_request(&commit(connection, peer, ticket)).unwrap();
+    let ShellContentRecord::AllocationRequest(request) = record.value.record else {
+        panic!()
+    };
+    assert_eq!(request.allocation_request_id, id);
+    (request, record.value.transaction, record.binding_generation)
+}
+
+/// `status` 1 grants what was asked, in as many pixels. The others are zero.
+fn result(peer: &mut Peer, sent: &Sent, status: u16, reason: u16, allocation: (u64, u64)) {
+    let (request, transaction, binding_generation) = sent;
+    let granted = status == 1;
+    let one = u32::from(granted);
+    let (width, height) = (request.desired_width * one, request.desired_height * one);
+    let value = ContentAllocationResult {
+        grant: request.grant,
+        allocation_request_id: if status == 4 {
+            0
+        } else {
+            request.allocation_request_id
+        },
+        status,
+        reason,
+        output: request.output,
+        allocation: ContentAllocationId {
+            id: allocation.0,
+            generation: allocation.1,
+        },
+        parent: request.parent,
+        scale_generation: one.into(),
+        logical: ContentLogicalRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        pixel: ContentPixelRect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        scale_numerator: one,
+        scale_denominator: one,
+        allowed_reservation_extent: 0,
+        margins: request.margins,
+        acknowledged_anchor: request.anchor_parent_rect,
+    };
+    let header = ShellFileHeader {
+        kind: ShellFileKind::AllocationResult,
+        connection_epoch: EPOCH,
+        submission_id: 0,
+        sequence: peer.take_sequence(),
+    };
+    let record = allocation::BoundRecord {
+        value: ShellFileTransactionRecord {
+            transaction: if status == 4 { tx(99) } else { *transaction },
+            record: ShellContentRecord::AllocationResult(value),
+        },
+        binding_generation: *binding_generation,
+    };
+    peer.push(allocation::encode_result(header, &record).unwrap());
+}
+
+/// The next result that is delivered: its request, status and allocation.
+fn delivered(connection: &mut ShellConnection, peer: &mut Peer) -> (u64, u16, (u64, u64)) {
+    loop {
+        let (_, record) = next(connection, peer, ShellConnection::take_content);
+        if let ShellContentRecord::AllocationResult(value) = record {
+            let allocation = (value.allocation.id, value.allocation.generation);
+            a_few_passes(connection, peer);
+            return (value.allocation_request_id, value.status, allocation);
+        }
+    }
+}
+
+/// A bar of binding 1, with the id 21.
+fn one_bar() -> (ShellConnection, Peer, Sent) {
+    let (mut connection, mut peer) = two_bindings();
+    let bar = asked(&mut connection, &mut peer, &want(70, Want::Bar(1)));
+    result(&mut peer, &bar, 1, 0, (21, 1));
+    assert_eq!(delivered(&mut connection, &mut peer), (1, 1, (21, 1)));
+    (connection, peer, bar)
+}
+
+const NOT_NOW: ShellClientError =
+    ShellClientError::InvalidArgument("allocation request not allowed now");
+
+#[test]
+fn two_bars_are_granted_in_the_reverse_order() {
+    let (mut connection, mut peer) = two_bindings();
+    let one = asked(&mut connection, &mut peer, &want(70, Want::Bar(1)));
+    a_few_passes(&mut connection, &mut peer);
+    // The first is not answered yet, and holds only its own binding.
+    assert_eq!(asks(&connection), [2]);
+    let again = connection.ask_for_allocation(&want(71, Want::Bar(1)));
+    assert_eq!(again, Err(NOT_NOW));
+    let two = asked(&mut connection, &mut peer, &want(72, Want::Bar(2)));
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!((one.2, two.2), (1, 2));
+    assert_ne!(one.0.output, two.0.output);
+    result(&mut peer, &two, 1, 0, (21, 1));
+    assert_eq!(delivered(&mut connection, &mut peer), (2, 1, (21, 1)));
+    // One grant, one read.
+    assert_eq!(peer.discovery_reads.len(), 2);
+    result(&mut peer, &one, 1, 0, (22, 1));
+    assert_eq!(delivered(&mut connection, &mut peer), (1, 1, (22, 1)));
+    assert_eq!(peer.discovery_reads, [(0, 360); 3]);
+    assert_eq!(peer.transactions.len(), 2);
+    assert_eq!(asks(&connection), []);
+}
+
+#[test]
+fn a_popout_opens_and_closes_before_its_bar_can() {
+    let (mut connection, mut peer, _) = one_bar();
+    let popout = asked(&mut connection, &mut peer, &want(71, Want::Popout(21)));
+    assert_eq!(popout.0.parent.id, 21);
+    result(&mut peer, &popout, 1, 0, (22, 1));
+    assert_eq!(delivered(&mut connection, &mut peer), (2, 1, (22, 1)));
+    let reads = peer.discovery_reads.len();
+    for refused in [
+        Want::Release(21),
+        Want::Change(21),
+        Want::Popout(21),
+        Want::Release(23),
+    ] {
+        let refused = connection.ask_for_allocation(&want(72, refused));
+        assert_eq!(refused, Err(NOT_NOW));
+    }
+    for (id, request) in [(22, 3), (21, 4)] {
+        let end = asked(&mut connection, &mut peer, &want(73, Want::Release(id)));
+        assert_eq!(
+            (end.0.operation, end.0.prior.id, end.0.desired_width),
+            (3, id, 0)
+        );
+        result(&mut peer, &end, 3, 0, (id, 1));
+        assert_eq!(delivered(&mut connection, &mut peer), (request, 3, (id, 1)));
+    }
+    // An end is no reason to read, and the binding is free again.
+    assert_eq!(peer.discovery_reads.len(), reads);
+    assert_eq!(asks(&connection), [1, 2]);
+}
+
+/// Session ends the allocation while our release is on its way.
+#[test]
+fn an_end_may_cross_a_release() {
+    for late in [2, 3] {
+        let (mut connection, mut peer, bar) = one_bar();
+        let end = asked(&mut connection, &mut peer, &want(71, Want::Release(21)));
+        result(&mut peer, &bar, 4, 8, (21, 1));
+        assert_eq!(delivered(&mut connection, &mut peer), (0, 4, (21, 1)));
+        if late == 2 {
+            result(&mut peer, &end, 2, 8, (0, 0));
+            assert_eq!(delivered(&mut connection, &mut peer), (2, 2, (0, 0)));
+            assert_eq!(asks(&connection), [1, 2]);
+        } else {
+            // It cannot end twice.
+            result(&mut peer, &end, 3, 0, (21, 1));
+            fail(&mut connection, &mut peer);
+            assert!(!matches!(connection.take_content(), Ok(Some(_))));
+            assert_eq!(asks(&connection), []);
+        }
+    }
+}
+
+#[test]
+fn a_refused_submit_owes_no_result_and_spends_the_id() {
+    let (mut connection, mut peer) = two_bindings();
+    let (id, ticket) = connection
+        .ask_for_allocation(&want(70, Want::Bar(1)))
+        .unwrap();
+    let held = submit(&mut connection, &mut peer);
+    assert_eq!((id, asks(&connection)), (1, vec![2]));
+    peer.answer_error(held.tag, EINVAL);
+    let (custody, error) = settle(&mut connection, &mut peer, ticket);
+    assert_eq!((custody, error), (Custody::Refused(EINVAL), None));
+    assert_eq!(asks(&connection), [1, 2]);
+    let bar = asked(&mut connection, &mut peer, &want(70, Want::Bar(1)));
+    assert_eq!(bar.0.allocation_request_id, 2);
+    // The first id gets no result any more.
+    let first = allocation::decode_request(&peer.transactions[0]).unwrap();
+    let ShellContentRecord::AllocationRequest(request) = first.value.record else {
+        panic!()
+    };
+    let first = (request, first.value.transaction, first.binding_generation);
+    result(&mut peer, &first, 1, 0, (21, 1));
+    fail(&mut connection, &mut peer);
+}
+
+/// The change was asked for an allocation that is gone. Nothing takes its place.
+#[test]
+fn a_change_gives_no_other_allocation() {
+    for (allocation, good) in [((21, 2), true), ((22, 2), false)] {
+        let (mut connection, mut peer, bar) = one_bar();
+        let change = asked(&mut connection, &mut peer, &want(71, Want::Change(21)));
+        if !good {
+            result(&mut peer, &bar, 4, 8, (21, 1));
+            assert_eq!(delivered(&mut connection, &mut peer), (0, 4, (21, 1)));
+        }
+        result(&mut peer, &change, 1, 0, allocation);
+        if good {
+            assert_eq!(delivered(&mut connection, &mut peer), (2, 1, (21, 2)));
+        } else {
+            fail(&mut connection, &mut peer);
+        }
+    }
+}
+
+/// What the caller holds back may be a newer file. A release asks nothing of it.
+#[test]
+fn only_a_release_goes_out_past_an_event_that_waits() {
+    let (mut connection, mut peer, _) = one_bar();
+    connection.set_automatic_event_delivery(false).unwrap();
+    connection.set_automatic_snapshot_fetch(false).unwrap();
+    announcement(&mut peer, ShellFileKind::Indicators as u16, 1, 0x701);
+    drive(&mut connection, &mut peer, |connection, _| {
+        connection.journal_event().is_some()
+    })
+    .unwrap();
+    for held in [Want::Change(21), Want::Bar(2)] {
+        let held = connection.ask_for_allocation(&want(71, held));
+        assert_eq!(held, Err(ShellClientError::QueueSaturated));
+    }
+    let (id, ticket) = connection
+        .ask_for_allocation(&want(72, Want::Release(21)))
+        .unwrap();
+    // Session has it, while the event still waits.
+    drive(&mut connection, &mut peer, |_, peer| {
+        !peer.submits.is_empty()
+    })
+    .unwrap();
+    assert!(connection.journal_event().is_some());
+    assert_eq!(connection.consume_journal_event(), Ok(true));
+    commit(&mut connection, &mut peer, ticket);
+    a_few_passes(&mut connection, &mut peer);
+    assert_eq!((id, asks(&connection)), (2, vec![2]));
+}
+
+/// Only a release may wait behind another submission.
+#[test]
+fn a_request_that_cannot_go_at_once_does_not_go() {
+    let (mut connection, mut peer, _) = one_bar();
+    let first = connection
+        .ask_for_allocation(&want(71, Want::Bar(2)))
+        .unwrap();
+    let busy = connection.ask_for_allocation(&want(72, Want::Change(21)));
+    assert_eq!(busy, Err(ShellClientError::QueueSaturated));
+    let last = connection
+        .ask_for_allocation(&want(73, Want::Release(21)))
+        .unwrap();
+    assert_eq!((first.0, last.0), (2, 3));
+    commit(&mut connection, &mut peer, first.1);
+    commit(&mut connection, &mut peer, last.1);
+    // Values that nothing makes valid are told apart from a bad moment.
+    a_few_passes(&mut connection, &mut peer);
+    let mut bad = want(74, Want::Change(21));
+    bad.margins.top = 513;
+    let refused = connection.ask_for_allocation(&bad).unwrap_err();
+    assert!(!matches!(
+        refused,
+        ShellClientError::InvalidArgument(_) | ShellClientError::QueueSaturated
+    ));
+    connection.poll_io().unwrap();
+}
+
+/// Pixels have a bound in each direction, apart from the bytes of a picture.
+#[test]
+fn a_grant_higher_than_the_limits_ends_the_connection() {
+    for more in [0, 1] {
+        let (mut connection, mut peer) = two_bindings();
+        let mut bar = want(70, Want::Bar(1));
+        bar.height = ContentLimits::prototype(GRANT).max_height_px + more;
+        bar.width = 16;
+        let bar = asked(&mut connection, &mut peer, &bar);
+        result(&mut peer, &bar, 1, 0, (21, 1));
+        if more == 0 {
+            assert_eq!(delivered(&mut connection, &mut peer), (1, 1, (21, 1)));
+        } else {
+            fail(&mut connection, &mut peer);
+        }
+    }
+}
+
+/// A result that nobody asked for, and one of another size.
+#[test]
+fn a_result_that_answers_nothing_ends_the_connection() {
+    let (mut connection, mut peer, bar) = one_bar();
+    result(&mut peer, &bar, 1, 0, (22, 1));
+    fail(&mut connection, &mut peer);
+    let (mut connection, mut peer) = two_bindings();
+    let mut bar = asked(&mut connection, &mut peer, &want(70, Want::Bar(1)));
+    bar.0.desired_width += 1;
+    result(&mut peer, &bar, 1, 0, (21, 1));
+    fail(&mut connection, &mut peer);
+    assert!(!matches!(connection.take_content(), Ok(Some(_))));
 }

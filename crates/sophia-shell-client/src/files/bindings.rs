@@ -1,20 +1,22 @@
 //! Draft shell revision 22 on a live connection, as far as it goes: the
-//! `OutputBindings` object is announced, fetched and delivered, and `SP2D` is
-//! read after it. No Sophia host offers the revision yet, and nothing falls back
-//! to an older one.
+//! `OutputBindings` object is announced, fetched and delivered, allocations are
+//! asked for and granted, and `SP2D` is read after both. No Sophia host offers
+//! the revision yet, and nothing falls back to an older one.
 //!
-//! shortcut: the connection only reads. Allow submissions once a result is
-//! matched to its request.
-use super::{FileWire, O_RDWR, opening::Opening};
-use crate::{ShellClientError as Error, ShellClientOptions, ShellConnection, wire::Inbound};
+//! shortcut: nothing can be drawn. Allow the other submissions once the sources
+//! and streams of each binding are joined.
+use super::{FileWire, O_RDWR, QueuedKind, opening::Opening};
+use crate::{
+    ShellClientError as Error, ShellClientOptions, ShellConnection, Ticket, wire::Inbound,
+};
 use sophia_9p_client::pipeline::Reply;
 use sophia_9p_records::{Fid, Tag};
 use sophia_shell_protocol::{
-    ContentLimits,
+    ContentLimits, ShellContentRecord,
     shell_files::{ShellFileKind, ShellFileNegotiated},
     shell_r22::{
-        OutputBindings,
-        client::{Client, Ended, File, Pin},
+        OutputBindings, allocation,
+        client::{Ask, Client, Ended, File, NotAsked, Pin, Want},
         discovery::MAX_DISCOVERY_BYTES,
         selection,
     },
@@ -123,6 +125,22 @@ impl Bindings {
         Ok(())
     }
 
+    /// One whole `AllocationResult` event, before it is delivered.
+    pub(super) fn answered(&mut self, event: &[u8]) -> Result<(), Error> {
+        let (result, _) = self.client.answered(event).map_err(refused)?;
+        self.due |= result.status == 1;
+        Ok(())
+    }
+
+    /// Session refused the submission of this whole record.
+    pub(super) fn not_taken(&mut self, record: &[u8]) {
+        if let Ok(draft) = allocation::decode_request(record)
+            && let ShellContentRecord::AllocationRequest(request) = draft.value.record
+        {
+            self.client.refused(request.allocation_request_id);
+        }
+    }
+
     pub(super) fn ended(&self) -> bool {
         self.client.ended().is_some()
     }
@@ -131,14 +149,25 @@ impl Bindings {
 impl FileWire {
     /// Any event that is received and not handled, even a part of one, may be a
     /// newer announcement. One that the caller has not consumed waits as well.
-    pub(crate) fn may_ask_for_bar(&self, binding_generation: u64) -> bool {
+    fn up_to_date(&self) -> bool {
+        let found = |bindings: &Bindings| matches!(bindings.pull, Pull::Open(_));
         self.io_interest().is_ok()
             && self.event_buf.is_empty()
             && self.retained_event.is_none()
-            && self.bindings.as_ref().is_some_and(|bindings| {
-                matches!(bindings.pull, Pull::Open(_))
-                    && bindings.client.may_ask(binding_generation)
-            })
+            && self.bindings.as_ref().is_some_and(found)
+    }
+
+    /// The next record could be written at once.
+    fn lane_is_free(&self) -> bool {
+        self.current.is_none()
+            && self.pending.is_empty()
+            && self.early_submitted.is_none()
+            && self.acked >= self.submitted_sequence
+    }
+
+    pub(crate) fn may_ask_for_bar(&self, binding_generation: u64) -> bool {
+        let free = |bindings: &Bindings| bindings.client.may_ask_for_bar(binding_generation);
+        self.up_to_date() && self.bindings.as_ref().is_some_and(free)
     }
 
     /// One `SP2D` read at a time.
@@ -199,7 +228,10 @@ impl FileWire {
         if self.bindings.is_some()
             && !matches!(
                 kind,
-                ShellFileKind::Submitted | ShellFileKind::Refused | ShellFileKind::ObjectPublished
+                ShellFileKind::Submitted
+                    | ShellFileKind::Refused
+                    | ShellFileKind::ObjectPublished
+                    | ShellFileKind::AllocationResult
             )
         {
             return Err(Error::Protocol("unexpected event kind"));
@@ -219,7 +251,8 @@ impl ShellClientOptions {
     /// Exact draft revision 22 offer for a protected bar on several outputs,
     /// with no optional extension. Use [`ShellConnection::from_attached`]:
     /// [`Connecting`](crate::Connecting) refuses it. The connection reads
-    /// snapshots and refuses every submission.
+    /// snapshots, and [`ShellConnection::ask_for_allocation`] is the only
+    /// submission it takes.
     pub const fn panel_outputs(handshake_timeout: std::time::Duration) -> Self {
         Self {
             minimum_revision: REVISION,
@@ -233,10 +266,53 @@ impl ShellClientOptions {
 impl ShellConnection {
     /// Whether a bar could be asked for on this binding now: every event that
     /// was received is handled, the newest `Outputs` and `OutputBindings` are
-    /// read and agree, `SP2D` is read after them, and the binding is Bound. This
-    /// connection cannot send the request yet.
+    /// read and agree, `SP2D` is read after them, and the binding is Bound and
+    /// has no bar, asked for or granted.
     pub fn may_ask_for_bar(&self, binding_generation: u64) -> bool {
         self.wire.may_ask_for_bar(binding_generation)
+    }
+
+    /// Asks for an allocation, for a change of one or for its end. Gives the
+    /// `allocation_request_id` that the result will name, and the ticket of the
+    /// submission. Without a result none of these is done.
+    ///
+    /// A release may wait in the queue. Anything else has to be the next record
+    /// to go, because a newer file could come while it waits. Session still
+    /// decides which was first, and answers a stale request with a refusal.
+    ///
+    /// # Errors
+    /// `QueueSaturated` if files or submissions are under way: try again after
+    /// more I/O. `InvalidArgument` if the allocation or binding does not allow
+    /// it now. Another error for values that are never valid. None of these
+    /// changes anything.
+    pub fn ask_for_allocation(&mut self, ask: &Ask) -> Result<(u64, Ticket), Error> {
+        let wire = &mut self.wire;
+        wire.io_interest()?;
+        let bindings = wire.bindings.as_ref().ok_or(Error::UnsupportedOnWire)?;
+        let waits = !matches!(ask.want, Want::Release(_));
+        let busy = waits && !(wire.up_to_date() && wire.lane_is_free());
+        let draft = match bindings.client.draft(ask) {
+            Err(NotAsked::Malformed(error)) => return Err(error.into()),
+            _ if busy => return Err(Error::QueueSaturated),
+            Err(NotAsked::NotNow) => {
+                return Err(Error::InvalidArgument("allocation request not allowed now"));
+            }
+            Ok(draft) => draft,
+        };
+        let ShellContentRecord::AllocationRequest(request) = &draft.value.record else {
+            return Err(Error::WrongDirection);
+        };
+        let id = request.allocation_request_id;
+        let header = wire.next_header(ShellFileKind::AllocationRequest);
+        let bytes = allocation::encode_request(header, &draft)?;
+        wire.cancel_encoded();
+        wire.staged.push(QueuedKind::Record);
+        let ticket = self.admit_units(vec![bytes], true)?.first;
+        let wire = &mut self.wire;
+        if let Some(bindings) = &mut wire.bindings {
+            bindings.client.asked(&draft);
+        }
+        Ok((id, ticket))
     }
 
     /// The newest `OutputBindings` not taken yet, without socket I/O. It may

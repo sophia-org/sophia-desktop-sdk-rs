@@ -214,8 +214,17 @@ them together:
 - After the end a source with an open loan stays taken. `Client` does not know
   the loans, so the caller has to keep to that.
 
-It opens and sends nothing. The trial connection below gives it its two files
-and `SP2D`. Grants and loans do not reach it from any connection. Both SDKs run the same
+- `draft` makes the next `AllocationRequest` from one name: the binding of a new
+  bar, the bar of a new popout, or the allocation that changes or ends. Ids rise
+  by one. One popout is held or asked for at a time. A release waits for no file,
+  only for a child or an answer that is owed.
+- `answered` matches each `AllocationResult` to its request first and to the
+  grants after that. A result that nobody asked for, or that gives something
+  else, ends the connection. So does a picture larger than `max_resource_bytes`.
+  Session may end an allocation while a request for it is on its way.
+
+It opens and sends nothing. The trial connection below gives it its two files,
+the results and `SP2D`. Loans do not reach it from any connection. Both SDKs run the same
 123 joined rows and the same 177 cases of real bytes. One of them,
 `a-sixth-live-allocation`, is older than the rule of one popout and now ends at its
 fourth grant.
@@ -249,10 +258,12 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
 - At every other revision, an announcement of kind 9 ends the connection and the
   file is never opened.
 
-The connection is read-only: every submission fails with `UnsupportedOnWire`.
-The client cannot offer `TARGET_POINTER` here. It cannot send an
-allocation request yet, and no connection uses the discovery, frame and loan
-code. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
+`ask_for_allocation` sends one request, and the result is delivered by
+`take_content`. A new bar, a popout or a change must be the next record to go. A
+release may wait in the queue. A refused submit owes no result. Each grant causes
+one more read of `SP2D`. Every other submission fails with `UnsupportedOnWire`, so
+nothing can be drawn. The client cannot offer `TARGET_POINTER` here, and no
+connection uses the frame and loan code. No Sophia host offers the revision, so the only tests use a scripted host. Both SDKs replay the same 27
 object records and 114 allocation records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records
