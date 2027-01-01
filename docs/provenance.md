@@ -10,8 +10,12 @@ has not landed this commit, so do not publish this import before it does.
 
 Signed private Sophia commit `21c23141cb9b2813ccadd4485c8d329b0c4a3664`, its
 child, then states the file sizes and the duplicate checks of `OutputBindings`
-and adds four golden rows. The copies now match that commit. It has not landed
-either, and no layout changed.
+and adds four golden rows.
+
+Its child, signed private `30171ad0b37b6c76f16811d9dc42fcb16a0995fe`, requires
+one panel per output and matching connection epochs in Limits, with three more
+golden rows, 168 in the three tables. The copies now match that commit. Neither
+has landed, and no layout changed.
 
 This import adds no code. Earlier revisions are unchanged.
 
