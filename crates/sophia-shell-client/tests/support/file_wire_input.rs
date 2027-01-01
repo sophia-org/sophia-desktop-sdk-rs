@@ -113,7 +113,7 @@ impl Desk {
     }
 }
 
-fn answer_in(record: &[u8]) -> (u64, ContentActionAck) {
+pub(super) fn answer_in(record: &[u8]) -> (u64, ContentActionAck) {
     let value = decode_shell_file_transaction(record, ShellFileKind::ActionAck).unwrap();
     let ShellContentRecord::ActionAck(ack) = value.record else {
         panic!()

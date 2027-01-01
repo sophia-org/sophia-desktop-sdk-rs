@@ -297,6 +297,8 @@ accepted pictures. Each binding has its own frame stream, with its own credit.
   ends. An event of one binding never changes another.
 
 Both SDKs replay the same 1610 stream steps and 1126 input steps.
+`examples/sophia-bars-rs` shows a bar on every output with these calls. Its two
+programs need the feature `experimental-output-bindings`.
 
 `panel_outputs` offers the base and `panel_outputs_pointer` adds `TARGET_POINTER`.
 `take_pointer` delivers every `Action` and pointer record of either profile.

@@ -434,3 +434,6 @@ fn a_frame_event_that_answers_nothing_ends_the_connection() {
 
 #[path = "file_wire_input.rs"]
 mod input;
+
+#[path = "file_wire_bars.rs"]
+mod bars;

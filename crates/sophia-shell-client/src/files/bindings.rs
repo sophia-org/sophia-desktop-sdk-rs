@@ -414,6 +414,15 @@ impl ShellConnection {
         self.wire.may_ask_for_bar(binding_generation)
     }
 
+    /// How many pictures the last `SP2D` allows. None while a file has to be read,
+    /// or something that was received is not handled.
+    pub fn pixel_targets(&self) -> Option<usize> {
+        let wire = Some(&self.wire).filter(|wire| wire.up_to_date());
+        let client = &wire?.bindings.as_ref()?.client;
+        let record = client.record().filter(|_| client.to_read().is_none())?;
+        Some(record.discovery().targets.len())
+    }
+
     /// Asks for an allocation, for a change of one or for its end. Gives the
     /// `allocation_request_id` that the result will name, and the ticket of the
     /// submission. Without a result none of these is done.
