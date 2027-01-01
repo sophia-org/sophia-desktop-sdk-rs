@@ -201,11 +201,17 @@ them together:
 - Files of different facts are a race. The client reads again, without a time
   limit. Until both files are fresh and agree, it asks for no new allocation and
   changes none. Held rows can still be offered, and releases and loans go on.
+- A binding generation keeps its source, output and output generation for good,
+  also without a grant. A Retiring row keeps them while `Outputs` moves ahead. It
+  is never Bound again, and a retired generation never returns. Files and
+  generations may be skipped. Only files tell which generations have retired.
+  The client compares with the last file, the held grants and the newest binding
+  of each source, and forgets older ones.
 - After the end a source with an open loan stays taken. `Client` does not know
   the loans, so the caller has to keep to that.
 
 It opens and sends nothing, and no connection uses it. Both SDKs run the same
-123 joined rows and the same 88 cases of real bytes.
+123 joined rows and the same 142 cases of real bytes.
 
 The C SDK runs the same two selection and bindings tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.

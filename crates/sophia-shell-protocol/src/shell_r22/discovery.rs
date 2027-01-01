@@ -10,7 +10,7 @@ use crate::{ContentAllocationId, ContentGrant, ContentOutputId};
 const HEADER_BYTES: usize = 40;
 const ROW_BYTES: usize = 64;
 /// Three bars, a popout and an overlay.
-const MAX_ROWS: usize = 5;
+pub(super) const MAX_ROWS: usize = 5;
 
 pub const MAX_DISCOVERY_BYTES: usize = HEADER_BYTES + MAX_ROWS * ROW_BYTES;
 

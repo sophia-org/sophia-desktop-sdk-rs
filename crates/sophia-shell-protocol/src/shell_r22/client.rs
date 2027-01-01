@@ -5,15 +5,15 @@
 //!
 //! Trial policy, which the draft does not state in full. It opens nothing and
 //! sends nothing. The loans stay outside, so they settle whatever is said here.
-use super::discovery::TargetRole;
+use super::discovery::{MAX_ROWS, TargetRole};
 use super::matching::{Held, Known, Pair, Row, pair};
 use super::record::{Connection, Record, Refused};
-use super::{BindingState, OutputBindings, allocation, selection::REVISION};
+use super::{BindingState, OutputBinding, OutputBindings, allocation, selection::REVISION};
 use crate::shell_files::{
     ShellFileKind, ShellFilePayloadError, decode_shell_file_object_published_at_revision,
     decode_shell_file_outputs,
 };
-use crate::{ContentGrant, ContentOutputFacts, ShellContentRecord, TransactionId};
+use crate::{ContentGrant, ContentOutputFacts, ContentOutputId, ShellContentRecord, TransactionId};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum File {
@@ -83,9 +83,12 @@ pub struct Client {
     outputs: ContentOutputFacts,
     bindings: OutputBindings,
     held: Vec<Held>,
+    /// In any file. `SP2D` can be ahead of the files, so it does not count.
     highest_binding: u64,
     highest_allocation: u64,
     record: Option<Record>,
+    /// By source, the newest binding that a file or an `SP2D` showed.
+    newest: [Option<(u64, ContentOutputId)>; 3],
 }
 
 impl Client {
@@ -111,6 +114,7 @@ impl Client {
             highest_binding: 0,
             highest_allocation: 0,
             record: None,
+            newest: [None; 3],
         }
     }
 
@@ -214,10 +218,21 @@ impl Client {
         if (revision == last.bindings_revision) != same_qid || same_qid && value != *last {
             return Err(Ended::Contradicts);
         }
-        let issued = value.rows.iter().filter_map(|row| row.state.held());
-        self.highest_binding = issued
-            .map(|(generation, _)| generation)
-            .fold(self.highest_binding, u64::max);
+        for row in &value.rows {
+            let Some((generation, source)) = row.state.held() else {
+                continue;
+            };
+            if !self.follows(row, generation) {
+                return Err(Ended::Contradicts);
+            }
+            self.same_binding(generation, Some(source), row.output)?;
+        }
+        for row in &value.rows {
+            if let Some((generation, source)) = row.state.held() {
+                self.highest_binding = self.highest_binding.max(generation);
+                self.keep(generation, source, row.output);
+            }
+        }
         self.bindings = value;
         Ok(facts)
     }
@@ -251,9 +266,12 @@ impl Client {
             let (id, generation) = (new.allocation.id, new.allocation.generation);
             let Some(at) = client.held.iter().position(|h| h.allocation.id == id) else {
                 if granted {
-                    if id <= client.highest_allocation {
+                    // `SP2D` has a row for each live one, and no more than this.
+                    let full = client.held.len() == MAX_ROWS;
+                    if full || id <= client.highest_allocation {
                         return Err(Ended::Contradicts);
                     }
+                    client.same_binding(new.binding_generation, None, new.output)?;
                     client.highest_allocation = id;
                     client.held.push(new);
                 }
@@ -284,6 +302,12 @@ impl Client {
     pub fn discovered(&mut self, bytes: &[u8]) -> Result<(), Ended> {
         self.input(|client| {
             let record = Record::read(bytes, client.connection, &client.known())?;
+            for t in &record.discovery().targets {
+                client.same_binding(t.binding_generation, Some(t.source), t.output)?;
+            }
+            for t in &record.discovery().targets {
+                client.keep(t.binding_generation, t.source, t.output);
+            }
             client.record = Some(record);
             Ok(())
         })
@@ -343,7 +367,7 @@ impl Client {
     }
 
     fn bound(&self, binding_generation: u64) -> bool {
-        let bound = |row: &super::OutputBinding| matches!(row.state, BindingState::Bound { generation, .. } if generation == binding_generation);
+        let bound = |row: &OutputBinding| matches!(row.state, BindingState::Bound { generation, .. } if generation == binding_generation);
         self.bindings.rows.iter().any(bound)
     }
 
@@ -374,21 +398,60 @@ impl Client {
         if let Some(record) = self.record.take() {
             self.record = Some(record.again(&self.known())?);
         }
-        // A binding keeps its output, whichever of the two was read first.
-        let moved = self.held.iter().any(|h| {
-            self.bindings.rows.iter().any(|row| {
-                row.output != h.output
-                    && row
-                        .state
-                        .held()
-                        .is_some_and(|(g, _)| g == h.binding_generation)
-            })
-        });
         // A file that was not read has facts 0, so a pair of one file only differs.
-        if moved || pair(&self.outputs, &self.bindings) == Pair::Mismatch {
+        if pair(&self.outputs, &self.bindings) == Pair::Mismatch {
             return Err(Ended::Contradicts);
         }
         Ok(())
+    }
+
+    /// Whether a row can come after the last file. Each file lists every binding
+    /// that is not retired, and generations are issued in order. So one that is
+    /// missing there, and not above all before it, has retired for good. Before
+    /// the first file every one is new.
+    fn follows(&self, row: &OutputBinding, generation: u64) -> bool {
+        let mut last = self.bindings.rows.iter();
+        match last.find(|last| last.state.held().is_some_and(|(g, _)| g == generation)) {
+            Some(last) => {
+                matches!(last.state, BindingState::Bound { .. })
+                    || matches!(row.state, BindingState::Retiring { .. })
+            }
+            None => generation > self.highest_binding,
+        }
+    }
+
+    /// A binding generation has one source and one output for good. It is
+    /// compared with the last file, the held grants and the newest binding of
+    /// each source. An older one that none of them names is forgotten.
+    fn same_binding(
+        &self,
+        generation: u64,
+        source: Option<u32>,
+        output: ContentOutputId,
+    ) -> Result<(), Ended> {
+        let listed = self.bindings.rows.iter().filter_map(|row| {
+            let (generation, source) = row.state.held()?;
+            Some((generation, Some(source), row.output))
+        });
+        let newest = self.newest.iter().zip(1..).filter_map(|(newest, source)| {
+            let (generation, output) = (*newest)?;
+            Some((generation, Some(source), output))
+        });
+        // A grant does not name its source.
+        let held = self.held.iter();
+        let held = held.map(|h| (h.binding_generation, None, h.output));
+        let same = listed.chain(newest).chain(held).all(|(g, s, o)| {
+            g != generation || o == output && (s == source || s.is_none() || source.is_none())
+        });
+        same.then_some(()).ok_or(Ended::Contradicts)
+    }
+
+    /// `source` is 1 to 3, as the decoders require.
+    fn keep(&mut self, generation: u64, source: u32, output: ContentOutputId) {
+        let newest = &mut self.newest[source as usize - 1];
+        if newest.is_none_or(|(last, _)| generation > last) {
+            *newest = Some((generation, output));
+        }
     }
 
     fn of_this_grant(&self, grant: ContentGrant) -> Result<(), Ended> {

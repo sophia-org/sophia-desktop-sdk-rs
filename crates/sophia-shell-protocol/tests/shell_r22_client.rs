@@ -4,9 +4,9 @@
 #![cfg(feature = "experimental-shell-r22")]
 use sophia_shell_protocol::shell_files::*;
 use sophia_shell_protocol::shell_r22::{
-    BindingState, OutputBindings, allocation,
+    BindingState, OutputBinding, OutputBindings, allocation,
     client::{Client, Ended, File, Pin},
-    discovery::TargetRole,
+    discovery::{TargetRole, decode},
     loans::{Loans, Progress, Written},
     matching::Row,
     record::Connection,
@@ -121,10 +121,24 @@ fn settle(loans: &mut Loans, sequence: &str, event: &[u8]) -> String {
 
 #[test]
 fn a_client_goes_through_the_shared_steps_as_listed() {
+    let table = include_str!("fixtures/shell_r22_client.tsv");
+    assert_eq!(go_through(table), (88, 1044));
+}
+
+#[test]
+fn a_binding_keeps_its_identity_and_never_returns() {
+    let table = include_str!("fixtures/shell_r22_identity.tsv");
+    assert_eq!(go_through(table), (48, 458));
+    let more = include_str!("fixtures/shell_r22_identity_more.tsv");
+    assert_eq!(go_through(more), (6, 60));
+}
+
+/// Cases and steps.
+fn go_through(table: &'static str) -> (usize, usize) {
     let (mut case, mut cases, mut steps) = ("", 0, 0);
     let (mut client, mut trial) = (Client::new(CONNECTION), loans());
     let mut pins: [Option<Pin>; 2] = [None, None];
-    for line in include_str!("fixtures/shell_r22_client.tsv").lines() {
+    for line in table.lines() {
         if line.starts_with('#') {
             continue;
         }
@@ -210,8 +224,8 @@ fn a_client_goes_through_the_shared_steps_as_listed() {
             (None, None) => "go",
         };
         // Every binding and allocation that the table uses.
-        let asks = joined((1..=3).filter(|binding| client.may_ask(*binding)));
-        let changes = joined((21..=24).filter(|id| client.may_change(*id)));
+        let asks = joined((1..=9).filter(|binding| client.may_ask(*binding)));
+        let changes = joined((21..=39).filter(|id| client.may_change(*id)));
         assert_eq!(
             [found, &asks, &changes, &usable(&client), &result],
             [state, ask, change, use_now, listed],
@@ -219,7 +233,7 @@ fn a_client_goes_through_the_shared_steps_as_listed() {
         );
         assert_eq!(client.may_request(), found == "go", "{at}");
     }
-    assert_eq!((cases, steps), (88, 1044));
+    (cases, steps)
 }
 
 fn header(kind: ShellFileKind) -> ShellFileHeader {
@@ -348,24 +362,47 @@ fn arrive(cells: &[&str]) -> Result<Client, Ended> {
     if bindings != "-" {
         // An older file with the highest generation, if the real one lacks it.
         let file = bytes(bindings);
+        let sp2d = if sp2d == "-" { "" } else { sp2d };
         let listed = OutputBindings::decode(&file, 3).ok().is_some_and(|b| {
             let mut rows = b.rows.iter().filter_map(|row| row.state.held());
             rows.any(|(generation, _)| generation == highest_binding)
         });
         if !listed && highest_binding != 0 {
             let mut older = OutputBindings::decode(&bytes(OLDER), 3).unwrap();
-            older.rows[0].state = BindingState::Bound {
-                generation: highest_binding,
-                source: 1,
+            // All that was live then: what the real file still lists, and the
+            // highest one as the record or a grant names it.
+            let real = OutputBindings::decode(&file, 3).map_or(vec![], |b| b.rows);
+            let named = decode(&bytes(sp2d), true).ok().and_then(|d| {
+                let mut targets = d.targets.into_iter();
+                targets.find(|t| t.binding_generation == highest_binding)
+            });
+            let granted = held.iter().map(|h| numbers(h));
+            let granted = granted.filter(|h| h[6] == highest_binding);
+            let mut granted = granted.map(|h| ContentOutputId {
+                id: h[2],
+                generation: h[3],
+            });
+            let used = |source| {
+                let mut rows = real.iter().filter_map(|row| row.state.held());
+                rows.any(|(_, s)| s == source)
             };
-            // The output that a held grant says, if one is on this binding.
-            if let Some(held) = held.iter().find(|h| numbers(h)[6] == highest_binding) {
-                let at = numbers(held);
-                older.rows[0].output = ContentOutputId {
-                    id: at[2],
-                    generation: at[3],
-                };
-            }
+            older.rows[0] = OutputBinding {
+                output: named
+                    .map(|t| t.output)
+                    .or(granted.next_back())
+                    .unwrap_or(older.rows[0].output),
+                state: BindingState::Bound {
+                    generation: highest_binding,
+                    source: named
+                        .map_or_else(|| (1..=3).find(|s| !used(*s)).unwrap(), |t| t.source),
+                },
+            };
+            let live = real.into_iter().filter_map(|row| {
+                let (generation, source) = row.state.held()?;
+                let state = BindingState::Bound { generation, source };
+                (generation < highest_binding).then_some(OutputBinding { state, ..row })
+            });
+            older.rows.extend(live);
             let pin = client.opened(File::OutputBindings, 1);
             client.read(pin, &older.encode(3).unwrap())?;
         }
