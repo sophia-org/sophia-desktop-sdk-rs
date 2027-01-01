@@ -5,15 +5,21 @@
 //!
 //! Trial policy, which the draft does not state in full. It opens nothing and
 //! sends nothing. The loans stay outside, so they settle whatever is said here.
-use super::discovery::{MAX_ROWS, TargetRole};
+use super::discovery::TargetRole;
 use super::matching::{Held, Known, Pair, Row, pair};
 use super::record::{Connection, Record, Refused};
-use super::{BindingState, OutputBinding, OutputBindings, allocation, selection::REVISION};
+use super::{
+    BindingState, OutputBinding, OutputBindings, SOURCES, allocation,
+    selection::{Limits, REVISION},
+};
 use crate::shell_files::{
     ShellFileKind, ShellFilePayloadError, decode_shell_file_object_published_at_revision,
     decode_shell_file_outputs,
 };
-use crate::{ContentGrant, ContentOutputFacts, ContentOutputId, ShellContentRecord, TransactionId};
+use crate::{
+    ContentGrant, ContentLimits, ContentOutputFacts, ContentOutputId, ShellContentRecord,
+    TransactionId,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum File {
@@ -77,6 +83,7 @@ impl Feed {
 #[derive(Debug)]
 pub struct Client {
     connection: Connection,
+    limits: ContentLimits,
     ended: Option<Ended>,
     /// By [`File`].
     feeds: [Feed; 2],
@@ -92,30 +99,44 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(connection: Connection) -> Self {
-        let grant = connection.grant;
-        Self {
-            connection,
-            ended: None,
-            feeds: [Feed::default(); 2],
-            outputs: ContentOutputFacts {
-                grant,
-                facts_generation: 0,
-                outputs: Vec::new(),
-            },
-            bindings: OutputBindings {
-                transaction: TransactionId::from_raw(0),
-                grant,
-                facts_generation: 0,
-                bindings_revision: 0,
-                rows: Vec::new(),
-            },
-            held: Vec::new(),
-            highest_binding: 0,
-            highest_allocation: 0,
-            record: None,
-            newest: [None; 3],
-        }
+    /// `limits` are those of the connection. `None` if they have no source or
+    /// more than three.
+    pub fn new(limits: &Limits, channel: u64) -> Option<Self> {
+        let content = limits.base.base.clone();
+        let grant = content.grant;
+        let connection = Connection {
+            grant,
+            channel,
+            max_bar_sources: limits.max_bar_sources,
+            // The bit can be selected and the overlay still not granted. The
+            // decoder refuses a 1 here without the bit.
+            overlay: limits.base.max_overlays == 1,
+        };
+        SOURCES
+            .contains(&limits.max_bar_sources.into())
+            .then(|| Self {
+                connection,
+                limits: content,
+                ended: None,
+                feeds: [Feed::default(); 2],
+                outputs: ContentOutputFacts {
+                    grant,
+                    facts_generation: 0,
+                    outputs: Vec::new(),
+                },
+                bindings: OutputBindings {
+                    transaction: TransactionId::from_raw(0),
+                    grant,
+                    facts_generation: 0,
+                    bindings_revision: 0,
+                    rows: Vec::new(),
+                },
+                held: Vec::new(),
+                highest_binding: 0,
+                highest_allocation: 0,
+                record: None,
+                newest: [None; 3],
+            })
     }
 
     pub fn ended(&self) -> Option<&Ended> {
@@ -266,9 +287,7 @@ impl Client {
             let (id, generation) = (new.allocation.id, new.allocation.generation);
             let Some(at) = client.held.iter().position(|h| h.allocation.id == id) else {
                 if granted {
-                    // `SP2D` has a row for each live one, and no more than this.
-                    let full = client.held.len() == MAX_ROWS;
-                    if full || id <= client.highest_allocation {
+                    if id <= client.highest_allocation || !client.has_room(&new) {
                         return Err(Ended::Contradicts);
                     }
                     client.same_binding(new.binding_generation, None, new.output)?;
@@ -277,13 +296,13 @@ impl Client {
                 }
                 return Ok(());
             };
-            // An allocation keeps its output and binding, and a change gives it
-            // the next generation.
+            // An allocation keeps its output and binding. A change gives it the
+            // next generation, and an end names the one it has.
             let old = client.held[at];
             let kept = (old.output, old.binding_generation) == (new.output, new.binding_generation);
-            let next =
-                old.role == role && old.allocation.generation.checked_add(1) == Some(generation);
-            if !kept || granted && !next {
+            let changed = u64::from(granted);
+            let current = old.allocation.generation.checked_add(changed) == Some(generation);
+            if !kept || !current || granted && old.role != role {
                 return Err(Ended::Contradicts);
             }
             if granted {
@@ -403,6 +422,30 @@ impl Client {
             return Err(Ended::Contradicts);
         }
         Ok(())
+    }
+
+    /// Whether one more can be live. Session ends an allocation before it grants
+    /// what takes its place. There is one popout and one overlay, and a bar for
+    /// each source. So at most four are live, or five with an overlay.
+    fn has_room(&self, new: &Held) -> bool {
+        let count = |same: fn(&Held, &Held) -> bool| {
+            let held = self.held.iter();
+            held.filter(|h| same(h, new)).count()
+        };
+        let of_role = count(|h, new| h.role == new.role);
+        let on_output = count(|h, new| h.output.id == new.output.id);
+        let role_has_room = match new.role {
+            // A binding has one output for good, so this is one bar for each.
+            TargetRole::Bar => {
+                of_role < self.connection.max_bar_sources.into()
+                    && count(|h, new| (h.role, h.output.id) == (new.role, new.output.id)) == 0
+            }
+            TargetRole::Popout => of_role == 0 && self.limits.max_popouts_per_output != 0,
+            TargetRole::Overlay => of_role == 0 && self.connection.overlay,
+        };
+        role_has_room
+            && self.held.len() < self.limits.max_allocations_total as usize
+            && on_output < self.limits.max_allocations_per_output as usize
     }
 
     /// Whether a row can come after the last file. Each file lists every binding

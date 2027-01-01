@@ -207,11 +207,17 @@ them together:
   generations may be skipped. Only files tell which generations have retired.
   The client compares with the last file, the held grants and the newest binding
   of each source, and forgets older ones.
+- At most one bar for each output and source, one popout and one overlay are held,
+  so four, or five when `max_overlays` is 1. Lower totals in Limits hold too, and
+  the overlay counts in them. One grant more ends the connection. A change counts
+  once. Only an end that names the current generation makes room.
 - After the end a source with an open loan stays taken. `Client` does not know
   the loans, so the caller has to keep to that.
 
 It opens and sends nothing, and no connection uses it. Both SDKs run the same
-123 joined rows and the same 142 cases of real bytes.
+123 joined rows and the same 177 cases of real bytes. One of them,
+`a-sixth-live-allocation`, is older than the rule of one popout and now ends at its
+fourth grant.
 
 The C SDK runs the same two selection and bindings tables: 86 selection and Limits rows, 12 of them
 accepted, and 56 bindings files, 12 accepted and 44 refused.

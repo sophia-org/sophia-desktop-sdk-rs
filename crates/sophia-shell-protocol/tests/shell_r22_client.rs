@@ -9,7 +9,6 @@ use sophia_shell_protocol::shell_r22::{
     discovery::{TargetRole, decode},
     loans::{Loans, Progress, Written},
     matching::Row,
-    record::Connection,
     selection::{Limits, REVISION},
 };
 use sophia_shell_protocol::*;
@@ -18,12 +17,7 @@ const GRANT: ContentGrant = ContentGrant {
     connection_epoch: 41,
     content_grant_epoch: 42,
 };
-const CONNECTION: Connection = Connection {
-    grant: GRANT,
-    channel: 43,
-    max_bar_sources: 3,
-    overlay: false,
-};
+const CHANNEL: u64 = 43;
 
 fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len())
@@ -33,7 +27,7 @@ fn bytes(hex: &str) -> Vec<u8> {
 }
 
 fn numbers(text: &str) -> Vec<u64> {
-    text.split(['.', '/', 'x', ','])
+    text.split(['.', '/', 'x', ',', ' '])
         .filter(|number| !matches!(*number, "" | "-"))
         .map(|number| number.parse().unwrap())
         .collect()
@@ -52,7 +46,8 @@ fn role(code: u64) -> TargetRole {
     }
 }
 
-fn loans() -> Loans {
+/// With three sources and no overlay.
+fn limits() -> Limits {
     let mut base = ContentLimits::prototype(GRANT);
     (base.max_resource_ids, base.max_live_resources) = (64, 64);
     let base = shell_r20::Limits {
@@ -67,11 +62,18 @@ fn loans() -> Loans {
         max_overlay_bytes: 0,
         overlay_lifetime_ms: 0,
     };
-    let limits = Limits {
+    Limits {
         base,
         max_bar_sources: 3,
-    };
-    Loans::new(&limits, CONNECTION.channel).unwrap()
+    }
+}
+
+fn loans() -> Loans {
+    Loans::new(&limits(), CHANNEL).unwrap()
+}
+
+fn new_client() -> Client {
+    Client::new(&limits(), CHANNEL).unwrap()
 }
 
 fn joined<T: ToString>(items: impl Iterator<Item = T>) -> String {
@@ -133,11 +135,19 @@ fn a_binding_keeps_its_identity_and_never_returns() {
     assert_eq!(go_through(more), (6, 60));
 }
 
+#[test]
+fn no_more_is_held_than_was_negotiated() {
+    let table = include_str!("fixtures/shell_r22_held.tsv");
+    assert_eq!(go_through(table), (35, 428));
+}
+
 /// Cases and steps.
 fn go_through(table: &'static str) -> (usize, usize) {
     let (mut case, mut cases, mut steps) = ("", 0, 0);
-    let (mut client, mut trial) = (Client::new(CONNECTION), loans());
+    let (mut client, mut trial) = (new_client(), loans());
     let mut pins: [Option<Pin>; 2] = [None, None];
+    // Steps whose listed answers are replaced.
+    let mut past_rule = 0;
     for line in table.lines() {
         if line.starts_with('#') {
             continue;
@@ -159,11 +169,22 @@ fn go_through(table: &'static str) -> (usize, usize) {
             panic!("{line}")
         };
         if name != case {
-            (case, client, trial) = (name, Client::new(CONNECTION), loans());
+            (case, client, trial) = (name, new_client(), loans());
             pins = [None, None];
             cases += 1;
         }
         steps += 1;
+        // This case is older than the rule of one popout. Its fourth grant is a
+        // second one, so it ends there, and not at the sixth as listed.
+        let old = name == "a-sixth-live-allocation";
+        if old && (past_rule != 0 || what == "grant 24.1 B 16x16 2 role=popout") {
+            past_rule += 1;
+        }
+        let expected = if old && past_rule != 0 {
+            ["end", "-", "-", "-", "-"]
+        } else {
+            [state, ask, change, use_now, listed]
+        };
         let at = format!("{name}: {what}");
         let data = if hex == "-" { vec![] } else { bytes(hex) };
         let file = |name: &str| match name {
@@ -173,6 +194,20 @@ fn go_through(table: &'static str) -> (usize, usize) {
         };
         let mut result = "-".to_string();
         let input = match action {
+            "negotiated" => {
+                let [sources, total, per_output, popouts, overlays] = numbers(args)[..] else {
+                    panic!("{at}")
+                };
+                let mut limits = limits();
+                limits.max_bar_sources = sources as u16;
+                limits.base.max_overlays = overlays as u32;
+                let content = &mut limits.base.base;
+                content.max_allocations_total = total as u32;
+                content.max_allocations_per_output = per_output as u32;
+                content.max_popouts_per_output = popouts as u32;
+                client = Client::new(&limits, CHANNEL).unwrap();
+                continue;
+            }
             "announced" => Some(client.announced(&data)),
             "opened" => {
                 let (name, qid) = args.split_once(' ').unwrap();
@@ -184,6 +219,7 @@ fn go_through(table: &'static str) -> (usize, usize) {
                 let role = match args {
                     "bar" => TargetRole::Bar,
                     "popout" => TargetRole::Popout,
+                    "overlay" => TargetRole::Overlay,
                     _ => panic!("{args}"),
                 };
                 Some(client.allocated(&data, role))
@@ -228,11 +264,14 @@ fn go_through(table: &'static str) -> (usize, usize) {
         let changes = joined((21..=39).filter(|id| client.may_change(*id)));
         assert_eq!(
             [found, &asks, &changes, &usable(&client), &result],
-            [state, ask, change, use_now, listed],
+            expected,
             "{at}"
         );
         assert_eq!(client.may_request(), found == "go", "{at}");
     }
+    // Five in that file, and none in another.
+    let old = table.contains("\na-sixth-live-allocation\t");
+    assert_eq!(past_rule, if old { 5 } else { 0 });
     (cases, steps)
 }
 
@@ -242,7 +281,10 @@ fn header(kind: ShellFileKind) -> ShellFileHeader {
         connection_epoch: GRANT.connection_epoch,
         submission_id: 0,
         // Only an event has one.
-        sequence: u64::from(!matches!(kind, ShellFileKind::Outputs)),
+        sequence: u64::from(!matches!(
+            kind,
+            ShellFileKind::Outputs | ShellFileKind::Limits
+        )),
     }
 }
 
@@ -331,11 +373,10 @@ fn arrive(cells: &[&str]) -> Result<Client, Ended> {
     let [overlay, sources, highest, outputs, bindings, held, sp2d] = cells[..] else {
         panic!("{cells:?}")
     };
-    let mut client = Client::new(Connection {
-        overlay: overlay == "1",
-        max_bar_sources: sources.parse().unwrap(),
-        ..CONNECTION
-    });
+    let mut limits = limits();
+    limits.max_bar_sources = sources.parse().unwrap();
+    limits.base.max_overlays = overlay.parse().unwrap();
+    let mut client = Client::new(&limits, CHANNEL).unwrap();
     let [highest_binding, highest_allocation] = numbers(highest)[..] else {
         panic!("{highest}")
     };
@@ -441,7 +482,7 @@ fn announcement(file: File, facts: u64, qid: u64) -> Vec<u8> {
 
 /// The steps of one order of announcements, opens and reads.
 fn follow(name: &str, steps: &str) {
-    let mut client = Client::new(CONNECTION);
+    let mut client = new_client();
     let mut open: [Option<(Pin, Vec<u8>, u64)>; 2] = [None, None];
     let mut announced = [0, 0];
     for (at, step) in steps.split(", ").enumerate() {
@@ -556,7 +597,7 @@ fn each_check_holds_without_the_others() {
     const B: &str = "22.1/2.1/48x32/2/1";
     let bar = |held: &str| result(held, true).0;
     let fresh = || {
-        let mut client = Client::new(CONNECTION);
+        let mut client = new_client();
         client.allocated(&bar(B), TargetRole::Bar).unwrap();
         client
     };
@@ -578,8 +619,23 @@ fn each_check_holds_without_the_others() {
     client.allocated(&refused, role).unwrap();
     client.allocated(&bar("22.2/2.1/50x32/2/1"), role).unwrap();
 
+    // Another connection in the envelope, and another grant in the body.
+    for at in [8, 48] {
+        let mut client = new_client();
+        let mut foreign = bar(B);
+        foreign[at] += 1;
+        let read = client.allocated(&foreign, TargetRole::Bar);
+        assert_eq!(read, Err(Ended::Foreign), "{at}");
+    }
+
+    // A popout does not take the place of a bar on its output.
+    let mut client = new_client();
+    client.allocated(&bar(B), TargetRole::Popout).unwrap();
+    let next = client.allocated(&bar("23.1/2.1/48x32/2/1"), TargetRole::Bar);
+    assert_eq!(next, Ok(()));
+
     // An object under the qid of the last one, after a newer announcement.
-    let mut client = Client::new(CONNECTION);
+    let mut client = new_client();
     let pin = client.opened(File::Outputs, 1);
     client.read(pin, &outputs_file("9:1.3")).unwrap();
     client
@@ -615,4 +671,56 @@ fn each_check_holds_without_the_others() {
     }
     client.discovered(&sp2d).unwrap();
     assert_eq!(client.record().unwrap().matching().rows, [Row::Stale]);
+}
+
+#[test]
+fn an_overlay_needs_the_bit_and_the_limit() {
+    let overlay = shell_r20::CONTENT_OVERLAY;
+    let header = header(ShellFileKind::Limits);
+    let with = |max_overlays| {
+        let mut base = limits().base;
+        if max_overlays == 1 {
+            (base.max_overlays, base.max_overlay_extent_px) = (1, 64);
+            (base.max_overlay_bytes, base.overlay_lifetime_ms) = (16384, 5000);
+        }
+        base
+    };
+    // The bit alone is not enough, and the decoder refuses the limit alone.
+    for (extensions, max_overlays, allowed) in
+        [(0, 0, false), (overlay, 0, false), (overlay, 1, true)]
+    {
+        let file = with(max_overlays).encode(header, extensions).unwrap();
+        let limits = Limits {
+            base: shell_r20::Limits::decode(&file, extensions).unwrap(),
+            max_bar_sources: 3,
+        };
+        let at = format!("{extensions:#x} {max_overlays}");
+        let fresh = || {
+            let mut client = Client::new(&limits, CHANNEL).unwrap();
+            let (bar, role) = result("21.1/1.3/64x32/1/1", true);
+            client.allocated(&bar, role).unwrap();
+            client
+        };
+        let (grant, role) = result("22.1/1.3/16x16/1/4", true);
+        assert_eq!(fresh().allocated(&grant, role).is_ok(), allowed, "{at}");
+
+        let rows: [[u64; 8]; 2] = [
+            [21, 1, 1, 3, 64, 32, 1, 1 | 1 << 32],
+            [22, 1, 1, 3, 16, 16, 1, 1 | 4 << 32],
+        ];
+        let size = 40 + 64 * rows.len() as u64;
+        let magic = u64::from(u32::from_le_bytes(*b"SP2D"));
+        let prefix = [magic | size << 32, 41, 42, CHANNEL, rows.len() as u64];
+        let words = prefix.iter().chain(rows.iter().flatten());
+        let record: Vec<u8> = words.flat_map(|word| word.to_le_bytes()).collect();
+        assert_eq!(fresh().discovered(&record).is_ok(), allowed, "{at}");
+    }
+    let file = with(1).encode(header, overlay).unwrap();
+    assert!(shell_r20::Limits::decode(&file, 0).is_err());
+
+    for sources in [0, 4] {
+        let mut limits = limits();
+        limits.max_bar_sources = sources;
+        assert!(Client::new(&limits, CHANNEL).is_none());
+    }
 }
