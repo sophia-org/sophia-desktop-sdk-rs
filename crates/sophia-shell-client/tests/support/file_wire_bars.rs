@@ -98,6 +98,8 @@ impl Session {
         value.facts_generation = facts;
         value.outputs.sort_by_key(|row| row.output.id);
         let output = value.outputs[1].output;
+        value.outputs[1].local_width /= self.scale;
+        value.outputs[1].local_height /= self.scale;
         value.outputs[1].scale_numerator = self.scale;
         value.outputs[1].scale_generation = self.scale.into();
         value.outputs.truncate(if listed { 2 } else { 1 });
@@ -652,8 +654,8 @@ fn a_bar_survives_every_change_to_the_other_output() {
         session.run();
         assert_eq!(said(), ["r22 ready 2 5 2"]);
         let scene = session.scenes.last().unwrap();
-        let heights = scene.targets.iter().map(|target| target.0.bounds_px.height);
-        assert!(heights.eq([48, 48]));
+        let sizes = scene.targets.iter().map(|target| target.0.bounds_px);
+        assert!(sizes.map(|px| (px.width, px.height)).eq([(960, 48); 2]));
         // The stream of output 1 was idle for too long.
         session.close_stream(1);
         session.press(7, 1, 1);
