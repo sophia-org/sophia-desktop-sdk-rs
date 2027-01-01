@@ -1,5 +1,15 @@
 # Provenance
 
+## Shell revision 22 draft, 2026-12-31
+
+Signed private Sophia commit `b6f6e76470c0154ce241657702956083f928be36`
+supplies the draft for one bar connection on several outputs (t543): the
+Markdown document, the KDL layout and three golden tables. The copies in
+`spec/` match byte for byte and `spec/SHA256SUMS` has their digests. Sophia
+has not landed this commit, so do not publish this import before it does.
+
+This import adds no code. Earlier revisions are unchanged.
+
 ## Shell revision 21 and admin version 2 drafts, 2026-12-31
 
 Signed Sophia merge `96e7473d7959bc4d8a76eae2d900ab0457aab4c3` supplies the
