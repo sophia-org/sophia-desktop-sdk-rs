@@ -8,6 +8,11 @@ Markdown document, the KDL layout and three golden tables. The copies in
 `spec/` match byte for byte and `spec/SHA256SUMS` has their digests. Sophia
 has not landed this commit, so do not publish this import before it does.
 
+Signed private Sophia commit `21c23141cb9b2813ccadd4485c8d329b0c4a3664`, its
+child, then states the file sizes and the duplicate checks of `OutputBindings`
+and adds four golden rows. The copies now match that commit. It has not landed
+either, and no layout changed.
+
 This import adds no code. Earlier revisions are unchanged.
 
 ## Shell revision 21 and admin version 2 drafts, 2026-12-31
