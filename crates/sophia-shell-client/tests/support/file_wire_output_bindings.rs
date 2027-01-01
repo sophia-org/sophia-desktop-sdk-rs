@@ -236,15 +236,6 @@ fn the_same_publication_can_be_read_twice() {
 }
 
 #[test]
-fn one_qid_cannot_carry_other_facts() {
-    let (mut connection, mut peer) = open();
-    announce(&mut peer, &bindings(5, 1, 1), 101);
-    take(&mut connection, &mut peer);
-    announce(&mut peer, &bindings(6, 1, 1), 101);
-    fail(&mut connection, &mut peer);
-}
-
-#[test]
 fn without_the_revision_kind_nine_is_refused_and_never_opened() {
     for profile in [
         bar(SOPHIA_SHELL_CAPABILITY_VIEW_INDICATORS),
@@ -473,4 +464,22 @@ fn a_gap_in_the_journal_ends_the_connection() {
     announce(&mut peer, &bindings(5, 1, 1), 101);
     fail(&mut connection, &mut peer);
     assert!(peer.acks.is_empty() && peer.opens.is_empty());
+}
+
+/// The shared second read: the same qid comes back with other facts.
+#[test]
+fn one_qid_cannot_carry_other_facts() {
+    let row = rows().into_iter().find(|row| row.name == "reused-qid");
+    let row = row.unwrap();
+    assert!(!row.accept && row.session == "bar-22-read");
+    let (mut connection, mut peer) = open_shared();
+    publish(&mut peer, NODE, 0x901, shared("bindings-1"), usize::MAX);
+    let first = announcement(&mut peer, OUTPUT_BINDINGS, 5, 0x901);
+    take(&mut connection, &mut peer);
+    until_acked(&mut connection, &mut peer, first);
+    publish(&mut peer, NODE, 0x901, row.bytes, usize::MAX);
+    let second = announcement(&mut peer, OUTPUT_BINDINGS, 6, 0x901);
+    fail(&mut connection, &mut peer);
+    assert_eq!(connection.take_output_bindings(), Ok(None));
+    assert!(peer.acks.iter().all(|ack| ack.sequence < second));
 }

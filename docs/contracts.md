@@ -198,7 +198,7 @@ default, can negotiate the base and read `output-bindings`. Offer exactly
 The connection is read-only: every submission fails with `UnsupportedOnWire`.
 The client cannot offer `TARGET_POINTER` here. Allocation, streams and discovery
 at revision 22 have no code. No Sophia host offers the revision, so the only
-tests use a scripted host. Both SDKs replay the same 26 records.
+tests use a scripted host. Both SDKs replay the same 27 records.
 
 ## Shell revision 20, selection, Limits, scenes and pointer records
 
