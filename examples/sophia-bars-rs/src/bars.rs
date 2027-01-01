@@ -142,6 +142,9 @@ struct Bar {
     /// Offers that Session cancelled since the last accepted picture. From two on
     /// each click allows one more.
     cancelled: u32,
+    /// Session cancelled the scene with the accepted picture, as it does when the
+    /// lock comes. Only a click on this bar commits that picture again.
+    waits: bool,
     /// Of the last scene that was presented, or 0.
     epoch: u64,
 }
@@ -402,6 +405,11 @@ impl Bars {
                 match popout {
                     // The scene still had a popout that Session takes away.
                     Some(popout) if reason == CANCELLED => popout.closing = true,
+                    None if (outcome.kind, reason, change) == (3, CANCELLED, Some(Change::Bar)) => {
+                        if let Some(bar) = self.bar(binding) {
+                            bar.waits = true;
+                        }
+                    }
                     _ => {
                         let text = format!("a scene was refused, reason {reason}");
                         self.trouble.push((binding, text));
@@ -530,6 +538,7 @@ impl Bars {
                     bar.clicks += 1;
                     // One more attempt for the picture that is owed.
                     bar.cancelled = bar.cancelled.min(1);
+                    bar.waits = false;
                 } else if self.popout.as_ref().is_none_or(|popout| popout.closing) {
                     self.wish = Some(bar.binding);
                 }
@@ -586,6 +595,7 @@ impl Bars {
                     clicks: 0,
                     flight: None,
                     cancelled: 0,
+                    waits: false,
                     epoch: 0,
                 });
             }
@@ -618,7 +628,7 @@ impl Bars {
             let change = match popout.map(|popout| (popout.surface.stage, popout.closing)) {
                 _ if bar.flight.is_some() => continue,
                 Some((Stage::Shown, true)) => Change::PopoutLeaves,
-                _ if bar.surface.stage == Stage::Ready => Change::Bar,
+                _ if bar.surface.stage == Stage::Ready && !bar.waits => Change::Bar,
                 Some((Stage::Ready, false)) if bar.epoch != 0 => Change::Popout,
                 _ => continue,
             };

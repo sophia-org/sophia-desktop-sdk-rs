@@ -535,14 +535,14 @@ fn a_scene_that_is_refused_without_a_popout_ends_the_program() {
     session.slow = true;
     session.press(1, 1, 1);
     session.run();
-    session.outcome(3, 11);
+    session.outcome(3, 3);
     session.peer.pump();
     let error = (0..80).find_map(|_| {
         session.peer.pump();
         session.bars.step().err()
     });
     let text = error.unwrap().to_string();
-    assert_eq!(text, "binding 1: a scene was refused, reason 11");
+    assert_eq!(text, "binding 1: a scene was refused, reason 3");
 }
 
 #[test]
@@ -861,4 +861,81 @@ fn a_cancelled_picture_is_offered_again_without_a_loop() {
         assert_eq!(said(), ["r22 action 1 1"]);
     }
     drawn(&mut session, &[0]);
+}
+
+/// The lock comes between a commit that Session accepted and its flip. Nothing
+/// tells the client when the cover goes, so it waits for a click on that bar.
+#[test]
+fn a_cancelled_scene_waits_for_a_click() {
+    for pointer in [false, true] {
+        let mut session = Session::start(pointer);
+        session.drawn.clear();
+        let click = |session: &mut Session, event_id, output| {
+            session.press(event_id, output, 1);
+            session.run();
+        };
+        // Session goes on showing the scene before it, and takes its clicks.
+        let cancelled = |session: &mut Session, event_id| {
+            let shown = session.scenes.len();
+            session.slow = true;
+            click(session, event_id, 2);
+            assert_eq!(session.scenes.len(), shown + 1);
+            session.outcome(3, 11);
+            session.slow = false;
+            let scene = session.scenes.pop().unwrap();
+            session.run();
+            session.run();
+            assert_eq!(session.scenes.len(), shown, "no commit by itself");
+            let commit = scene.commit;
+            let old = commit.retire.map(|retire| retire.resource);
+            (commit.candidate.placements[0].resource, old)
+        };
+        let owed = cancelled(&mut session, 1);
+        let shown = session.scenes.len();
+        click(&mut session, 2, 1);
+        assert_eq!(session.new_scenes(shown), [(1, 1)]);
+        // The same picture, which Session has already.
+        assert_eq!(cancelled(&mut session, 3), owed);
+        assert_eq!(session.drawn.len(), 1);
+
+        click(&mut session, 4, 2);
+        assert_eq!(session.new_scenes(shown + 1), [(2, 1); 3]);
+        let first = &session.scenes[shown + 1].commit;
+        let old = first.retire.map(|retire| retire.resource);
+        assert_eq!((first.candidate.placements[0].resource, old), owed);
+        // B, G, R and 255 of the tones 1, 2 and 3.
+        let tones = [
+            [0x60, 0x20, 0xa0, 255],
+            [0xa0, 0x40, 0xe0, 255],
+            [0xe0, 0xa0, 0xff, 255],
+        ];
+        assert_eq!(std::mem::take(&mut session.drawn), tones);
+
+        let (unused, _) = cancelled(&mut session, 5);
+        said();
+        let (generation, source) = (2, 2);
+        session.outputs(
+            6,
+            false,
+            Some(BindingState::Retiring { generation, source }),
+        );
+        session.settle(7);
+        // Session retires every accepted picture of the binding itself.
+        session.released(unused);
+        session.run();
+        session.outputs(7, false, None);
+        session.run();
+        session.drawn.clear();
+        session.outputs(
+            8,
+            true,
+            Some(Bound {
+                generation: 3,
+                source,
+            }),
+        );
+        session.run();
+        assert_eq!(said(), ["r22 ready 2 3 2"]);
+        assert_eq!(session.drawn, [[0x20, 0x10, 0x40, 255]]);
+    }
 }
